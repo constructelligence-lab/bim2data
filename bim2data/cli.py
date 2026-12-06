@@ -11,8 +11,10 @@ from . import __version__
 
 
 def _formats(s: str):
-    from .core import ALL_FORMATS
+    from .core import ALL_FORMATS, DEFAULT_FORMATS
 
+    if s == "default":
+        return list(DEFAULT_FORMATS)  # everything that needs no optional dependency
     if s == "all":
         return list(ALL_FORMATS)
     return [x.strip() for x in s.split(",") if x.strip()]
@@ -288,7 +290,7 @@ def main(argv=None) -> int:
 
     c = sub.add_parser("convert", help="convert files or whole folders")
     c.add_argument("paths", nargs="+", help="files or folders")
-    c.add_argument("--to", default="all", help="comma list of xlsx,csv,jsonl,sqlite,glb,svg,bcf,html,parquet (default: all but parquet)")
+    c.add_argument("--to", default="default", help="comma list of xlsx,csv,jsonl,sqlite,glb,svg,bcf,html,parquet (default: all but parquet; 'all' includes parquet)")
     c.add_argument("-o", "--out", help="output folder (default: <file>.bim2data next to the file)")
     c.add_argument("--force", action="store_true", help="overwrite an existing output folder")
     c.add_argument("--no-qc", action="store_true", help="skip data-quality checks")

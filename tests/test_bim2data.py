@@ -399,3 +399,9 @@ def test_takeoff_command_never_sums_dimensions(samples, tmp_path, capsys):
     assert out.exists() and "IfcWall" in capsys.readouterr().out
     rows = quantity_takeoff({"path": str(samples / "house.ifc"), "group_by": ["ifc_class"]})["rows"]
     assert not any(k.lower() in ("width", "height", "thickness") for r in rows for k in r)
+
+
+def test_default_formats_need_no_optional_dependency():
+    from bim2data.cli import _formats
+
+    assert "parquet" not in _formats("default") and "parquet" in _formats("all")
