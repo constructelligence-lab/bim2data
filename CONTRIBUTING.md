@@ -11,3 +11,7 @@ python examples/make_samples.py   # rebuild the example files
 ```
 
 Keep quantities in SI units, say how any derived value was computed, and add a test with each change.
+
+## Diagrams
+
+The README diagrams are generated: `python docs/make_diagrams.py` writes `docs/*-light.svg` and `*-dark.svg`.

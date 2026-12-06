@@ -29,7 +29,10 @@ bim2data convert model.ifc        # Excel, CSV, JSON, SQLite, GLB, BCF and an HT
 ```
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/how-it-works.svg" alt="bim2data reads IFC, DXF and DWG files, classifies, measures, checks, estimates and compares them, and writes Excel, CSV, JSON, SQLite, GLB, SVG, BCF and HTML reports. Use it from the command line, Python, an MCP server or a GitHub Action." width="900">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/how-it-works-dark.svg">
+    <img src="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/how-it-works-light.svg" alt="bim2data reads IFC, DXF and DWG files, classifies, measures, checks, estimates and compares them, and writes Excel, CSV, JSON, SQLite, GLB, SVG, BCF and HTML reports. Use it from the command line, Python, an MCP server or a GitHub Action." width="1000">
+  </picture>
 </p>
 
 It also does the work that usually comes after conversion:
@@ -155,6 +158,13 @@ file. `python examples/make_samples.py` rebuilds them from code.
 
 ## Take-off and classification
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/takeoff-dark.svg">
+    <img src="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/takeoff-light.svg" alt="An IFC element's quantities come from its quantity sets, converted to SI, or from geometry; they are classified by MasterFormat, grouped in a quantities table and priced from a unit-price book." width="1000">
+  </picture>
+</p>
+
 The **Quantities** table groups elements by MasterFormat division, IFC class, type and location. For
 each group it sums the quantities that add up: volumes, areas, lengths and weights. It never sums
 dimensions like width or height. It shows two sources side by side:
@@ -225,6 +235,13 @@ Use IDS for the standard, shareable requirements and `--rules` for quick project
 
 ## Data-quality checks
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/quality-dark.svg">
+    <img src="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/quality-light.svg" alt="Built-in checks, project rules and IDS produce findings graded error, warning or info, which go to Excel and CSV, BCF issues and a CI gate." width="1000">
+  </picture>
+</p>
+
 | Check | Severity | What it catches |
 | --- | --- | --- |
 | `duplicate_globalid` | error | Two elements share a GlobalId; links to other tools break |
@@ -276,6 +293,13 @@ summary next to the built-in checks, with how many elements it selected. YAML ne
 JSON works with no extra install. See [`examples/rules.yaml`](https://github.com/constructelligence-lab/bim2data/blob/main/examples/rules.yaml).
 
 ## Compare two versions
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/diff-dark.svg">
+    <img src="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/diff-light.svg" alt="Two model versions are matched by GlobalId and sorted into added, removed, modified and unchanged, with a change table, a colour-coded 3D diff, BCF topics and quantity change." width="1000">
+  </picture>
+</p>
 
 ```text
 $ bim2data diff examples/sample-house.ifc examples/sample-house-v2.ifc
