@@ -270,7 +270,17 @@ def cmd_mcp(a) -> int:
     return 0
 
 
+def _safe_console() -> None:
+    """Windows consoles often use cp1252, which cannot print the check mark or arrows; never crash on output."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv=None) -> int:
+    _safe_console()
     ap = argparse.ArgumentParser(prog="bim2data", description="Open converters for BIM and CAD data: "
                                  "IFC, DXF and DWG to Excel, CSV, JSONL, SQLite, GLB and SVG.")
     ap.add_argument("--version", action="version", version=f"bim2data {__version__}")
