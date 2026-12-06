@@ -10,10 +10,11 @@ BCF issues and a one-page HTML report. Revit users export IFC first (see [Revit 
   <a href="#common-tasks">Common tasks</a> ·
   <a href="#how-it-compares">Compare</a> ·
   <a href="#faq">FAQ</a> ·
-  <a href="CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/constructelligence-lab/bim2data/blob/main/CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
+  <a href="https://github.com/constructelligence-lab/bim2data/actions/workflows/test.yml"><img alt="CI" src="https://github.com/constructelligence-lab/bim2data/actions/workflows/test.yml/badge.svg"></a>
   <img alt="Input: IFC, DXF, DWG" src="https://img.shields.io/badge/input-IFC%20%C2%B7%20DXF%20%C2%B7%20DWG-0071e3?style=flat-square">
   <img alt="IFC 2x3, 4, 4.3" src="https://img.shields.io/badge/IFC-2x3%20%C2%B7%204%20%C2%B7%204.3-0071e3?style=flat-square">
   <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9%2B-1d1d1f?style=flat-square">
@@ -28,7 +29,7 @@ bim2data convert model.ifc        # Excel, CSV, JSON, SQLite, GLB, BCF and an HT
 ```
 
 <p align="center">
-  <img src="docs/how-it-works.svg" alt="bim2data reads IFC, DXF and DWG files, classifies, measures, checks, estimates and compares them, and writes Excel, CSV, JSON, SQLite, GLB, SVG, BCF and HTML reports. Use it from the command line, Python, an MCP server or a GitHub Action." width="900">
+  <img src="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/how-it-works.svg" alt="bim2data reads IFC, DXF and DWG files, classifies, measures, checks, estimates and compares them, and writes Excel, CSV, JSON, SQLite, GLB, SVG, BCF and HTML reports. Use it from the command line, Python, an MCP server or a GitHub Action." width="900">
 </p>
 
 It also does the work that usually comes after conversion:
@@ -148,7 +149,7 @@ bim2data mcp                                    # run the MCP server over stdio
 
 Add `--json` to `convert`, `info`, `qc` or `diff` for machine-readable output.
 
-Try it on the samples in [`examples/`](examples): a two-storey house in IFC4 (with a planted
+Try it on the samples in [`examples/`](https://github.com/constructelligence-lab/bim2data/blob/main/examples): a two-storey house in IFC4 (with a planted
 duplicate wall and an unclassified proxy), a changed version of it, a DXF floor plan and a rules
 file. `python examples/make_samples.py` rebuilds them from code.
 
@@ -272,7 +273,7 @@ rules:
 Fields are the CSV column names. `select` takes values, lists or glob patterns. The checks are
 `require`, `unique`, `pattern`, `range`, `allowed` and `forbid`. Each rule shows up in the QC
 summary next to the built-in checks, with how many elements it selected. YAML needs `pyyaml`;
-JSON works with no extra install. See [`examples/rules.yaml`](examples/rules.yaml).
+JSON works with no extra install. See [`examples/rules.yaml`](https://github.com/constructelligence-lab/bim2data/blob/main/examples/rules.yaml).
 
 ## Compare two versions
 
@@ -366,7 +367,7 @@ The second snippet goes in the MCP settings of Claude Desktop, Cursor or VS Code
 | `diff_files` | "What changed between the tender model and this one?" |
 | `convert_file` | "Give me the Excel for this" (the only tool that writes files) |
 
-[AGENTS.md](AGENTS.md) has instructions for AI agents and coding assistants using bim2data.
+[AGENTS.md](https://github.com/constructelligence-lab/bim2data/blob/main/AGENTS.md) has instructions for AI agents and coding assistants using bim2data.
 
 ## Python API
 
@@ -493,8 +494,8 @@ files that break it. Run the tests with `pip install -e .[test] && pytest`.
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). bim2data uses IfcOpenShell (LGPL-3.0), ezdxf (MIT), openpyxl (MIT),
-NumPy (BSD), Pillow (MIT-CMU) and optionally PyYAML (MIT) as installed libraries. See [NOTICE.md](NOTICE.md).
+MIT. See [LICENSE](https://github.com/constructelligence-lab/bim2data/blob/main/LICENSE). bim2data uses IfcOpenShell (LGPL-3.0), ezdxf (MIT), openpyxl (MIT),
+NumPy (BSD), Pillow (MIT-CMU) and optionally PyYAML (MIT) as installed libraries. See [NOTICE.md](https://github.com/constructelligence-lab/bim2data/blob/main/NOTICE.md).
 
 Made by [Constructelligence](https://constructelligence.co) as part of
 [constructelligence-lab](https://github.com/constructelligence-lab): open data, tools and guides for

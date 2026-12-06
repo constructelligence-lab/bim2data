@@ -19,3 +19,34 @@ jobs:
       - run: pytest -q
       - run: bim2data convert examples --force -o out
       - run: bim2data qc examples/sample-house.ifc --rules examples/rules.yaml --fail-on error
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build twine
+      - run: python -m build
+      - run: twine check dist/*
+      - run: pip install dist/*.whl && bim2data doctor
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t bim2data .
+      - run: docker run --rm -v "$PWD:/data" bim2data convert /data/examples/sample-house.ifc -o /data/out --force
+      - run: test -f out/sample-house.xlsx && test -f out/sample-house.report.html
+
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          files: examples/sample-house.ifc examples/sample-plan.dxf
+          rules: examples/rules.yaml
+          fail-on: error
+          convert: "true"
