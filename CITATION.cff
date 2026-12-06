@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use bim2data in research or a publication, please cite it."
+title: "bim2data: open converters and take-off for IFC, DXF and DWG"
+type: software
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/constructelligence-lab/bim2data"
+keywords: [IFC, BIM, DXF, DWG, quantity take-off, buildingSMART, IDS, BCF, MCP]
+authors:
+  - name: "Constructelligence"

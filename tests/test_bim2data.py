@@ -1,0 +1,401 @@
+import io
+from pathlib import Path
+import json
+import os
+import sqlite3
+import struct
+import sys
+
+import pytest
+
+from bim2data import UnsupportedFormat, convert, read
+from bim2data.diff import diff_datasets
+from bim2data.model import Dataset
+from bim2data import writers as W
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "examples"))
+import make_samples  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def samples(tmp_path_factory):
+    d = tmp_path_factory.mktemp("samples")
+    make_samples.build_ifc(str(d / "house.ifc"), version=1)
+    make_samples.build_ifc(str(d / "house-v2.ifc"), version=2)
+    make_samples.build_dxf(str(d / "plan.dxf"))
+    return d
+
+
+@pytest.fixture(scope="session")
+def house(samples):
+    return read(str(samples / "house.ifc"))
+
+
+@pytest.fixture(scope="session")
+def plan(samples):
+    return read(str(samples / "plan.dxf"))
+
+
+def by_name(ds, name):
+    return [r for r in ds.records if r.get("name") == name]
+
+
+# ------------------------------------------------------------------ IFC
+
+def test_ifc_reads_elements_and_skips_openings(house):
+    classes = {r["ifc_class"] for r in house.records}
+    assert {"IfcWall", "IfcSlab", "IfcColumn", "IfcDoor", "IfcWindow", "IfcSpace"} <= classes
+    assert "IfcOpeningElement" not in classes
+    assert house.meta["schema"] == "IFC4"
+    assert house.meta["length_unit_in_metres"] == 1.0
+
+
+def test_ifc_properties_types_materials_location(house):
+    w = by_name(house, "W002")[0]
+    assert w["type_name"] == "EXT-300 Brick cavity"
+    assert w["materials"] == ["Brick masonry"]
+    assert w["psets"]["Pset_WallCommon"]["FireRating"] == "1HR"
+    assert w["quantities"]["Qto_WallBaseQuantities"]["NetVolume"] == pytest.approx(9.0)
+    assert w["storey"] == "Ground Floor" and w["facility"] == "House A" and w["location"] == "Ground Floor"
+    space = by_name(house, "G.01")[0]
+    assert space["storey"] == "Ground Floor", "spaces are aggregated, not contained, under storeys"
+
+
+def test_ifc_classification(house):
+    ext = by_name(house, "W002")[0]
+    assert (ext["masterformat"], ext["uniformat"]) == ("04", "B2010")
+    drywall = by_name(house, "W004")[0]
+    assert (drywall["masterformat"], drywall["uniformat"]) == ("09", "C1010"), "steel stud must not win over gypsum"
+    base = by_name(house, "S001")[0]
+    assert (base["masterformat"], base["uniformat"]) == ("03", "A1030")
+    door = by_name(house, "D001")[0]
+    assert door["uniformat"] == "B2030"
+    assert by_name(house, "G.01")[0]["classification_basis"] == "space"
+    assert by_name(house, "Generic Model 1")[0]["classification_basis"] == "unmapped"
+
+
+def test_ifc_geometry_quantities(house):
+    w = by_name(house, "W002")[0]
+    assert w["geometry"]["volume_m3"] == pytest.approx(9.0, rel=1e-3)
+    col = by_name(house, "C001")[0]
+    assert col["geometry"]["volume_m3"] == pytest.approx(0.27, rel=1e-3)
+    assert len(house.meshes) >= 15
+
+
+def test_takeoff_sums_only_extensive_quantities(house):
+    rows = [r for r in house.tables["quantities"] if r["ifc_class"] == "IfcWall" and r["location"] == "Ground Floor"
+            and r["masterformat"] == "04"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["count"] == 5 and row["elements_with_qto"] == 4
+    assert row["NetVolume"] == pytest.approx(34.2)
+    assert row["geometry_volume_m3"] == pytest.approx(41.4, rel=1e-3)
+    assert "Width" not in row and "Height" not in row
+
+
+def test_ifc_qc(house):
+    failing = {c["check"]: c["failing"] for c in house.tables["qc_summary"]}
+    assert failing["possible_duplicate"] == 1
+    assert failing["proxy_element"] == 1
+    assert failing["no_location"] == 1
+    assert failing["duplicate_globalid"] == 0
+    assert failing["no_material"] == 2  # door and window
+
+
+# ------------------------------------------------------------------ DXF
+
+def test_dxf_entities_blocks_text(plan):
+    assert plan.meta["units"] == "millimetres"
+    doors = [r for r in plan.records if r["type"] == "INSERT"]
+    assert len(doors) == 4
+    assert {d.get("attributes", {}).get("MARK") for d in doors} == {"D01", "D02", "D03", None}
+    blocks = plan.tables["blocks"]
+    assert blocks[0]["block"] == "DOOR-900" and blocks[0]["count"] == 4
+    texts = {t["text"] for t in plan.tables["text"]}
+    assert "KITCHEN\nBuilt-in units" in texts and "D03" in texts
+
+
+def test_dxf_lengths_and_areas(plan):
+    outer = [r for r in plan.records if r["type"] == "LWPOLYLINE"][0]
+    assert outer["length"] == pytest.approx(36000) and outer["area"] == pytest.approx(80_000_000)
+    hatch = [r for r in plan.records if r["type"] == "HATCH"][0]
+    assert hatch["area"] == pytest.approx(4700 * 7400)
+    circle = [r for r in plan.records if r["type"] == "CIRCLE"][0]
+    assert circle["length"] == pytest.approx(2 * 3.141592653589793 * 400, rel=1e-4)
+    wall = [r for r in plan.tables["layers"] if r["layer"] == "A-WALL"][0]
+    assert wall["total_length_m"] == pytest.approx(84.4)
+
+
+def test_dxf_qc(plan):
+    failing = {c["check"]: c["failing"] for c in plan.tables["qc_summary"]}
+    assert failing["duplicate_entity"] == 1
+    assert failing["zero_length"] == 1
+    assert failing["layer_zero"] == 1
+    assert failing["hidden_layer_content"] == 1
+    assert failing["block_without_attributes"] == 1
+
+
+def test_dxf_svg(plan):
+    assert plan.svg.lstrip().startswith("<?xml") and 'width="100%"' in plan.svg[:400]
+
+
+# ------------------------------------------------------------------ outputs
+
+def test_convert_all_formats(samples, tmp_path):
+    res = convert(str(samples / "house.ifc"), out_dir=str(tmp_path / "out"))
+    names = set(res.manifest["files"])
+    for ext in ("jsonl", "xlsx", "sqlite", "glb", "elements.csv", "properties.csv", "quantities.csv", "qc_issues.csv"):
+        assert f"house.{ext}" in names
+    m = json.load(open(tmp_path / "out" / "manifest.json"))
+    assert len(m["source_sha256"]) == 64 and m["element_count"] == len(res.dataset.records)
+
+    from openpyxl import load_workbook
+
+    wb = load_workbook(tmp_path / "out" / "house.xlsx", read_only=True)
+    assert wb.sheetnames[:3] == ["Summary", "QC summary", "Quantities"]
+    assert {"Elements", "Properties", "QC issues"} <= set(wb.sheetnames)
+
+    con = sqlite3.connect(tmp_path / "out" / "house.sqlite")
+    n = con.execute("select count(*) from elements where ifc_class='IfcWall'").fetchone()[0]
+    assert n == 11
+    v = con.execute("select json_extract(record_json, '$.geometry.volume_m3') from elements where name='C001'").fetchone()[0]
+    assert v == pytest.approx(0.27, rel=1e-3)
+
+
+def test_never_overwrites_without_force(samples, tmp_path):
+    out = str(tmp_path / "o")
+    convert(str(samples / "plan.dxf"), out_dir=out, formats=["csv"])
+    with pytest.raises(FileExistsError):
+        convert(str(samples / "plan.dxf"), out_dir=out, formats=["csv"])
+    convert(str(samples / "plan.dxf"), out_dir=out, formats=["csv"], force=True)
+
+
+def test_glb_is_valid(samples, tmp_path):
+    res = convert(str(samples / "house.ifc"), out_dir=str(tmp_path / "g"), formats=["glb"])
+    data = open(tmp_path / "g" / "house.glb", "rb").read()
+    magic, version, length = struct.unpack("<III", data[:12])
+    assert magic == 0x46546C67 and version == 2 and length == len(data)
+    jlen, jtype = struct.unpack("<II", data[12:20])
+    assert jtype == 0x4E4F534A
+    gltf = json.loads(data[20:20 + jlen])
+    blen, btype = struct.unpack("<II", data[20 + jlen:28 + jlen])
+    assert btype == 0x004E4942 and blen == gltf["buffers"][0]["byteLength"]
+    for view in gltf["bufferViews"]:
+        assert view["byteOffset"] % 4 == 0 and view["byteOffset"] + view["byteLength"] <= blen
+    ids = {n.get("name") for n in gltf["nodes"]}
+    assert by_name(res.dataset, "W002")[0]["id"] in ids
+
+
+def test_excel_cells_never_become_formulas():
+    assert W._cell("=HYPERLINK(\"x\")") == "'=HYPERLINK(\"x\")"
+    assert W._cell("-12.5") == "-12.5"
+    assert W._cell("x" * 40000).endswith("[truncated]")
+
+
+def test_flatten():
+    flat = W.flatten({"id": "a", "psets": {"P": {"x": 1}}, "type_psets": {"T": {"y": [1, 2]}},
+                      "attributes": {"MARK": "D1"}, "materials": ["A", "B"]})
+    assert flat == {"id": "a", "P.x": 1, "type:T.y": "1; 2", "attr.MARK": "D1", "materials": "A; B"}
+
+
+def test_closed_formats_explain_themselves(tmp_path):
+    p = tmp_path / "model.rvt"
+    p.write_bytes(b"\0")
+    with pytest.raises(UnsupportedFormat, match="Export > IFC"):
+        read(str(p))
+
+
+# ------------------------------------------------------------------ diff
+
+def test_diff(samples):
+    d = diff_datasets(read(str(samples / "house.ifc"), qc=False), read(str(samples / "house-v2.ifc"), qc=False))
+    assert (d.meta["added"], d.meta["removed"], d.meta["modified"]) == (1, 1, 2)
+    added = [r for r in d.records if r["change"] == "added"][0]
+    assert added["ifc_class"] == "IfcLightFixture"
+    moves = {c["id"]: c["delta"] for c in d.tables["field_changes"] if c["field"] == "centre_shift"}
+    assert pytest.approx(0.5) in list(moves.values())
+    wall_change = [q for q in d.tables["quantity_change"] if q["masterformat"] == "04"][0]
+    assert wall_change["count_change"] == -1 and wall_change["volume_change_m3"] == pytest.approx(-7.2, rel=1e-3)
+
+
+# ------------------------------------------------------------------ MCP
+
+def _rpc(lines):
+    from bim2data import mcp
+
+    out = io.StringIO()
+    mcp.serve(io.StringIO("\n".join(json.dumps(m) for m in lines) + "\n"), out)
+    return [json.loads(x) for x in out.getvalue().splitlines()]
+
+
+def test_mcp(samples):
+    path = str(samples / "house.ifc")
+    replies = _rpc([
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "quantity_takeoff", "arguments": {"path": path, "group_by": ["masterformat"]}}},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "sql_query", "arguments": {"path": path, "sql": "DROP TABLE elements"}}},
+        {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "query_elements", "arguments": {"path": path, "property": "FireRating", "property_value": "30MIN"}}},
+    ])
+    assert len(replies) == 5  # the notification gets no reply
+    assert replies[0]["result"]["serverInfo"]["name"] == "bim2data"
+    assert len(replies[1]["result"]["tools"]) == 10
+    rows = replies[2]["result"]["structuredContent"]["rows"]
+    assert {r["masterformat"] for r in rows} >= {"03", "04", "08", "09"}
+    assert replies[3]["result"]["isError"] is True
+    hits = replies[4]["result"]["structuredContent"]
+    assert hits["matched"] == 1 and hits["elements"][0]["name"] == "D001"
+
+
+# ------------------------------------------------------------------ rules, BCF, diff GLB
+
+def _rules_file(tmp_path, rules):
+    p = tmp_path / "rules.json"
+    p.write_text(json.dumps({"rules": rules}))
+    return str(p)
+
+
+def test_rules(samples, tmp_path):
+    from bim2data.rules import RulesError, load_rules
+
+    path = _rules_file(tmp_path, [
+        {"name": "fire", "select": {"ifc_class": "IfcWall", "Pset_WallCommon.IsExternal": True},
+         "require": ["Pset_WallCommon.FireRating"], "severity": "error"},
+        {"name": "interior fire", "select": {"ifc_class": "IfcWall", "Pset_WallCommon.IsExternal": False},
+         "require": ["Pset_WallCommon.FireRating"]},
+        {"name": "unique names", "select": {"ifc_class": "IfcWall"}, "unique": ["name"]},
+        {"name": "pattern", "select": {"ifc_class": "IfcDoor*"}, "pattern": {"name": "^D\\d{3}$"}},
+        {"name": "thin", "select": {"ifc_class": "IfcWall"}, "range": {"Qto_WallBaseQuantities.Width": [0.2, 1]}},
+        {"name": "no proxies", "forbid": {"ifc_class": "IfcBuildingElementProxy"}},
+        {"name": "layers", "select": {"type": "LINE"}, "allowed": {"layer": ["A-*"]}},
+    ])
+    ds = read(str(samples / "house.ifc"), geometry=False, rules=path)
+    f = {c["check"]: (c["failing"], c.get("selected")) for c in ds.tables["qc_summary"] if c["check"].startswith("rule:")}
+    assert f["rule: fire"] == (0, 9)
+    assert f["rule: interior fire"] == (2, 2)          # drywall walls have an empty FireRating
+    assert f["rule: unique names"][0] == 2              # the planted duplicate W001
+    assert f["rule: pattern"] == (0, 1)
+    assert f["rule: thin"][0] == 0                      # walls without Qto are skipped, not failed
+    assert f["rule: no proxies"] == (1, 18)
+    assert f["rule: layers"] == (0, 0)                  # nothing selected in an IFC
+    with pytest.raises(RulesError):
+        load_rules(_rules_file(tmp_path, [{"name": "empty"}]))
+
+
+def test_example_rules_parse():
+    from bim2data.rules import load_rules
+
+    here = os.path.join(HERE, "..", "examples")
+    assert load_rules(os.path.join(here, "rules.json")) == load_rules(os.path.join(here, "rules.yaml"))
+
+
+def test_bcf(house, tmp_path):
+    import zipfile
+
+    from bim2data.bcf import qc_to_bcf
+
+    n = qc_to_bcf(house, str(tmp_path / "qc.bcf"))
+    z = zipfile.ZipFile(tmp_path / "qc.bcf")
+    names = z.namelist()
+    assert "bcf.version" in names and n == sum(1 for x in names if x.endswith("markup.bcf"))
+    dup = [r for r in house.tables["qc_issues"] if r["check"] == "possible_duplicate"][0]["id"]
+    assert any(dup in z.read(x).decode() for x in names if x.endswith(".bcfv"))
+
+
+def test_diff_outputs(samples, tmp_path):
+    from bim2data.cli import main
+
+    out = tmp_path / "d"
+    assert main(["diff", str(samples / "house.ifc"), str(samples / "house-v2.ifc"), "-o", str(out)]) == 0
+    for f in ("diff.xlsx", "changes.csv", "field_changes.csv", "quantity_change.csv", "diff.glb", "changes.bcf"):
+        assert (out / f).exists(), f
+    data = open(out / "diff.glb", "rb").read()
+    jlen = struct.unpack("<I", data[12:16])[0]
+    gltf = json.loads(data[20:20 + jlen])
+    changes = {n.get("extras", {}).get("change") for n in gltf["nodes"]}
+    assert {"removed", "modified", "unchanged"} <= changes
+
+
+def test_cli_qc_gate(samples, tmp_path):
+    from bim2data.cli import main
+
+    assert main(["qc", str(samples / "house.ifc"), "--fast", "--fail-on", "error"]) == 0
+    assert main(["qc", str(samples / "house.ifc"), "--fast", "--fail-on", "warning"]) == 1
+
+
+# ------------------------------------------------------------------ schedules, estimate, report
+
+PRICES = "code,description,ifc_class,masterformat,type_name,material,unit,rate\n" \
+         "1,Doors,IfcDoor,,,,ea,800\n2,Slabs,IfcSlab,,,,m2,100\n3,Any wall,IfcWall,,,,m3,300\n4,Gypsum,IfcWall,09,,,m3,200\n"
+
+
+def test_schedules(house):
+    doors = house.tables["schedule_doors"]
+    assert doors[0]["mark"] == "D001" and doors[0]["fire_rating"] == "30MIN" and doors[0]["width_m"] == 0.95
+    rooms = house.tables["schedule_rooms"]
+    assert rooms[0]["number"] == "G.01" and rooms[0]["area_m2"] > 30 and rooms[0]["name"]
+    assert house.tables["schedule_area_by_storey"][0]["rooms"] == 1
+
+
+def test_estimate(samples, tmp_path):
+    from bim2data.estimate import PriceBookError, load_prices
+
+    book = tmp_path / "p.csv"
+    book.write_text(PRICES)
+    ds = read(str(samples / "house.ifc"), prices=str(book), currency="EUR")
+    lines = {r["price_line"]: r for r in ds.tables["estimate"] if r.get("price_line")}
+    assert lines[1]["quantity"] == 1 and lines[1]["amount"] == 800
+    assert lines[4]["elements"] >= 1  # the more specific gypsum line beats the generic wall line
+    total = ds.tables["estimate"][-1]["amount"]
+    assert total == pytest.approx(sum(r["amount"] for r in lines.values()), abs=0.05)
+    assert ds.meta["estimate_total"] == total and ds.meta["estimate_coverage_percent"] < 100
+    assert any(u["ifc_class"] == "IfcColumn" for u in ds.tables["estimate_unpriced"])
+    assert any("NOT in the total" in w for w in ds.warnings)
+    bad = tmp_path / "bad.csv"
+    bad.write_text("ifc_class,unit,rate\nIfcWall,furlongs,5\n")
+    with pytest.raises(PriceBookError):
+        load_prices(str(bad))
+
+
+def test_html_report(samples, tmp_path):
+    book = tmp_path / "p.csv"
+    book.write_text(PRICES)
+    res = convert(str(samples / "house.ifc"), out_dir=str(tmp_path / "o"), prices=str(book), formats=["html"])
+    page = open([f for f in res.files if f.endswith(".report.html")][0], encoding="utf-8").read()
+    assert page.startswith("<!doctype html>") and "Cost estimate" in page and "Door schedule" in page
+    assert "<script" not in page.lower()  # self-contained and inert
+
+
+def test_ids(samples, tmp_path):
+    from bim2data.cli import main
+    from bim2data.idscheck import IdsError
+
+    ids_file = str(Path(__file__).resolve().parent.parent / "examples" / "sample.ids")
+    ds = read(str(samples / "house.ifc"), ids=ids_file)
+    status = {s["specification"]: s["status"] for s in ds.tables["ids_summary"]}
+    assert status["Windows need a fire rating"] == "FAIL" and status["Walls have a material"] == "pass"
+    assert any(f["name"] == "WN001" and "property set" in f["reason"] for f in ds.tables["ids_failures"])
+    assert main(["ids", str(samples / "house.ifc"), ids_file]) == 1
+    with pytest.raises(IdsError):
+        read(str(samples / "house.ifc"), ids=str(tmp_path / "missing.ids"))
+
+
+def test_parquet(samples, tmp_path):
+    import pyarrow.parquet as pq
+
+    res = convert(str(samples / "house.ifc"), out_dir=str(tmp_path / "pq"), formats=["parquet"])
+    el = [f for f in res.files if f.endswith(".elements.parquet")][0]
+    assert pq.read_table(el).num_rows == len(res.dataset.records)
+
+
+def test_takeoff_command_never_sums_dimensions(samples, tmp_path, capsys):
+    from bim2data.cli import main
+    from bim2data.mcp import quantity_takeoff
+
+    out = tmp_path / "t.csv"
+    assert main(["takeoff", str(samples / "house.ifc"), "--by", "ifc_class", "--csv", str(out)]) == 0
+    assert out.exists() and "IfcWall" in capsys.readouterr().out
+    rows = quantity_takeoff({"path": str(samples / "house.ifc"), "group_by": ["ifc_class"]})["rows"]
+    assert not any(k.lower() in ("width", "height", "thickness") for r in rows for k in r)

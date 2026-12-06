@@ -1,0 +1,368 @@
+"""Command line: bim2data convert | info | qc | diff | doctor | mcp."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+from . import __version__
+
+
+def _formats(s: str):
+    from .core import ALL_FORMATS
+
+    if s == "all":
+        return list(ALL_FORMATS)
+    return [x.strip() for x in s.split(",") if x.strip()]
+
+
+def cmd_convert(a) -> int:
+    from .core import UnsupportedFormat, convert, find_inputs
+
+    inputs = find_inputs(a.paths, recursive=not a.no_recursive)
+    if not inputs:
+        print("No IFC, DXF or DWG files found.", file=sys.stderr)
+        return 2
+    failures, results = 0, []
+    for p in inputs:
+        out = a.out
+        if out and len(inputs) > 1:
+            out = os.path.join(a.out, os.path.basename(p) + ".bim2data")
+        try:
+            res = convert(p, out_dir=out, formats=_formats(a.to), force=a.force, qc=not a.no_qc,
+                          paperspace=a.paperspace, threads=a.threads, rules=a.rules, geometry=not a.no_geometry,
+                          prices=a.prices, currency=a.currency, ids=a.ids)
+        except (UnsupportedFormat, FileExistsError, ValueError, RuntimeError, OSError) as exc:
+            failures += 1
+            results.append({"source": p, "error": str(exc)})
+            if not a.json:
+                print(f"✗ {p}\n  {exc}", file=sys.stderr)
+            continue
+        m = res.manifest
+        results.append({"source": p, "out_dir": res.out_dir, "files": m["files"], "warnings": m["warnings"]})
+        if not a.json:
+            count = m.get("element_count", m.get("entity_count"))
+            what = "elements" if m["kind"] == "ifc" else "entities"
+            print(f"✓ {p} → {res.out_dir}  ({count:,} {what}, {m['seconds']}s)")
+            print("  " + ", ".join(m["files"]))
+            for w in m["warnings"]:
+                print(f"  ! {w}")
+    if a.json:
+        print(json.dumps(results, indent=2))
+    return 1 if failures else 0
+
+
+def cmd_info(a) -> int:
+    from .core import read
+
+    ds = read(a.path, geometry=not a.fast, svg=False)
+    out = {"kind": ds.kind, **ds.meta, "warnings": ds.warnings}
+    tables = ("classes", "qc_summary") if ds.kind == "ifc" else ("layers", "blocks", "qc_summary")
+    if a.json:
+        print(json.dumps({**out, **{t: ds.tables.get(t) for t in tables}}, indent=2, default=str))
+        return 0
+    for k, v in out.items():
+        if k != "warnings":
+            print(f"{k:42} {v}")
+    for t in tables:
+        rows = ds.tables.get(t) or []
+        if not rows:
+            continue
+        print(f"\n{t}")
+        _print_table(rows[: a.top], keep=("ifc_class", "count", "layer", "entities", "total_length", "block",
+                                          "check", "severity", "failing", "percent_failing"))
+    for w in ds.warnings:
+        print(f"! {w}")
+    return 0
+
+
+def _print_table(rows, keep):
+    cols = [c for c in rows[0] if c in keep]
+    widths = {c: max(len(c), *(len(str(r.get(c, ""))) for r in rows)) for c in cols}
+    print("  " + "  ".join(c.ljust(widths[c]) for c in cols))
+    for r in rows:
+        print("  " + "  ".join(str(r.get(c, "")).ljust(widths[c]) for c in cols))
+
+
+def cmd_qc(a) -> int:
+    from .core import read
+
+    ds = read(a.path, geometry=not a.fast, svg=False, rules=a.rules)
+    summary = ds.tables["qc_summary"]
+    if a.bcf:
+        if ds.kind != "ifc":
+            print("BCF needs an IFC model (BCF selects elements by IFC GlobalId).", file=sys.stderr)
+            return 2
+        from .bcf import qc_to_bcf
+
+        n = qc_to_bcf(ds, a.bcf, min_severity=a.bcf_min)
+        if not a.json:
+            print(f"{n} BCF topics written to {a.bcf}\n")
+    if a.json:
+        print(json.dumps({"summary": summary, "issues": ds.tables["qc_issues"][: a.limit],
+                          "records_total": ds.meta.get("qc_records_total"),
+                          "records_without_errors_or_warnings": ds.meta.get("qc_records_without_errors_or_warnings")},
+                         indent=2, default=str))
+    else:
+        total = ds.meta.get("qc_records_total") or 0
+        clean = ds.meta.get("qc_records_without_errors_or_warnings") or 0
+        pct = 100.0 * clean / total if total else 100.0
+        print(f"{clean:,} of {total:,} records ({pct:.1f}%) pass every error and warning check.\n")
+        _print_table(summary, keep=("severity", "check", "failing", "percent_failing", "description"))
+    rank = {"error": 0, "warning": 1, "info": 2}
+    if a.fail_on:
+        worst = [c for c in summary if c["failing"] and rank[c["severity"]] <= rank[a.fail_on]]
+        return 1 if worst else 0
+    return 0
+
+
+def cmd_takeoff(a) -> int:
+    from .mcp import ToolError, quantity_takeoff
+
+    try:
+        res = quantity_takeoff({"path": a.path, "group_by": [x.strip() for x in a.by.split(",")] if a.by else None})
+    except ToolError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    rows = res["rows"]
+    if a.csv:
+        from . import writers as W
+
+        W.write_csv_rows(rows or [{"group": None}], a.csv)
+    if a.json:
+        print(json.dumps(res, indent=2, default=str))
+        return 0
+    if not rows:
+        print("Nothing to take off.")
+        return 0
+    cols = list(rows[0])
+    for r in rows:
+        for c in r:
+            if c not in cols:
+                cols.append(c)
+    shown = [{c: (round(v, 3) if isinstance(v, float) else v) for c, v in r.items()} for r in rows[: a.top]]
+    for r in shown:
+        for c in cols:
+            r.setdefault(c, "")
+    _print_table(shown, keep=tuple(cols))
+    print(f"\n{res['groups']} groups. Units: {res['units']}. Quantities from the model's quantity sets where present, "
+          "otherwise geometry; check before pricing.")
+    if a.csv:
+        print(f"written to {a.csv}")
+    return 0
+
+
+def cmd_ids(a) -> int:
+    from .core import read
+
+    ds = read(a.path, svg=False, qc=False, ids=a.ids_file)
+    summary, fails = ds.tables["ids_summary"], ds.tables["ids_failures"]
+    if a.json:
+        print(json.dumps({"summary": summary, "failures": fails[: a.limit]}, indent=2, default=str))
+    else:
+        _print_table(summary, keep=("specification", "requirement", "status", "applicable", "passed", "failed"))
+        if fails:
+            print("\nfailing elements")
+            _print_table(fails[: a.limit], keep=("specification", "ifc_class", "name", "storey", "reason"))
+    return 1 if any(s["status"] == "FAIL" and not s["optional"] for s in summary) else 0
+
+
+def cmd_estimate(a) -> int:
+    from .core import read
+
+    ds = read(a.path, svg=False, qc=False, prices=a.prices, currency=a.currency)
+    rows = ds.tables.get("estimate") or []
+    if a.json:
+        print(json.dumps({"summary": {k: v for k, v in ds.meta.items() if k.startswith("estimate_")},
+                          "lines": rows, "unpriced": ds.tables.get("estimate_unpriced", []),
+                          "warnings": ds.warnings}, indent=2, default=str))
+    else:
+        if rows:
+            _print_table(rows, keep=("code", "description", "unit", "quantity", "rate", "amount", "elements"))
+        else:
+            print("Nothing priced.")
+        print(f"\n{ds.meta.get('estimate_coverage_percent', 0)}% of elements priced.")
+        if ds.tables.get("estimate_unpriced"):
+            print("\nnot priced")
+            _print_table(ds.tables["estimate_unpriced"][:15], keep=("ifc_class", "elements", "reason"))
+    return 0
+
+
+def cmd_diff(a) -> int:
+    from . import writers as W
+    from .core import read
+    from .diff import diff_datasets
+
+    old, new = read(a.old, svg=False, qc=False), read(a.new, svg=False, qc=False)
+    if old.kind != new.kind:
+        print("Both files must be IFC, or both DXF/DWG.", file=sys.stderr)
+        return 2
+    d = diff_datasets(old, new, move_tolerance=a.move_tolerance)
+    if a.out:
+        if os.path.exists(a.out) and os.listdir(a.out) and not a.force:
+            print(f"{a.out} already exists; pass --force to overwrite it.", file=sys.stderr)
+            return 2
+        os.makedirs(a.out, exist_ok=True)
+        W.write_jsonl(d, os.path.join(a.out, "changes.jsonl"))
+        W.write_csv_rows([W.flatten(r) for r in d.records] or [{"id": None}], os.path.join(a.out, "changes.csv"))
+        for name, rows in d.tables.items():
+            if rows:
+                W.write_csv_rows(rows, os.path.join(a.out, f"{name}.csv"))
+        W.write_xlsx(d, os.path.join(a.out, "diff.xlsx"),
+                     {"old": os.path.basename(a.old), "new": os.path.basename(a.new), **d.meta})
+        if new.kind == "ifc":
+            from .bcf import diff_to_bcf
+            from .diff import write_diff_glb
+
+            write_diff_glb(old, new, d, os.path.join(a.out, "diff.glb"))
+            if d.records:
+                diff_to_bcf(d, os.path.join(a.out, "changes.bcf"))
+    if a.json:
+        print(json.dumps({"summary": d.meta, "warnings": d.warnings, **d.tables, "changes": d.records}, indent=2, default=str))
+    else:
+        m = d.meta
+        print(f"{m['matched']:,} matched · {m['added']:,} added · {m['removed']:,} removed · "
+              f"{m['modified']:,} modified · {m['unchanged']:,} unchanged")
+        key = "by_class" if "by_class" in d.tables else "by_type"
+        if d.tables.get(key):
+            print()
+            _print_table(d.tables[key][:25], keep=("ifc_class", "type", "added", "removed", "modified"))
+        if d.tables.get("quantity_change"):
+            print("\nquantity change")
+            _print_table(d.tables["quantity_change"][:25], keep=("masterformat", "ifc_class", "count_change", "volume_change_m3"))
+        for w in d.warnings:
+            print(f"! {w}")
+        if a.out:
+            print(f"\nwritten to {a.out}")
+    return 0
+
+
+def cmd_doctor(a) -> int:
+    from .dxf import dwg_converters
+
+    rows = {}
+    for mod in ("ifcopenshell", "ezdxf", "openpyxl", "numpy"):
+        try:
+            from importlib.metadata import version
+
+            __import__(mod)
+            rows[mod] = version(mod)
+        except ImportError:
+            rows[mod] = "MISSING"
+    conv = dwg_converters()
+    rows["DWG via ODA File Converter"] = "found" if conv["oda"] else "not found"
+    rows["DWG via LibreDWG dwg2dxf"] = conv["libredwg"] or "not found"
+    print(f"bim2data {__version__}")
+    for k, v in rows.items():
+        print(f"  {k:30} {v}")
+    print("\nReads: .ifc .ifczip .dxf" + (" .dwg" if conv["oda"] or conv["libredwg"] else "  (.dwg: install a converter, see README)"))
+    print("Writes: xlsx csv jsonl sqlite glb (IFC) bcf (IFC) svg (DXF/DWG)")
+    print("Revit .rvt/.rfa: export IFC from Revit first (closed format).")
+    return 0
+
+
+def cmd_mcp(a) -> int:
+    from .mcp import serve
+
+    serve()
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="bim2data", description="Open converters for BIM and CAD data: "
+                                 "IFC, DXF and DWG to Excel, CSV, JSONL, SQLite, GLB and SVG.")
+    ap.add_argument("--version", action="version", version=f"bim2data {__version__}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    c = sub.add_parser("convert", help="convert files or whole folders")
+    c.add_argument("paths", nargs="+", help="files or folders")
+    c.add_argument("--to", default="all", help="comma list of xlsx,csv,jsonl,sqlite,glb,svg,bcf,html,parquet (default: all but parquet)")
+    c.add_argument("-o", "--out", help="output folder (default: <file>.bim2data next to the file)")
+    c.add_argument("--force", action="store_true", help="overwrite an existing output folder")
+    c.add_argument("--no-qc", action="store_true", help="skip data-quality checks")
+    c.add_argument("--rules", help="YAML or JSON file of project rules to check as well")
+    c.add_argument("--prices", help="IFC: unit-price book (CSV or JSON) to price the quantities")
+    c.add_argument("--ids", help="IFC: check the model against a buildingSMART IDS file")
+    c.add_argument("--currency", default="", help="label for estimate totals, e.g. USD")
+    c.add_argument("--no-geometry", action="store_true", help="IFC: skip geometry (faster; no GLB or computed quantities)")
+    c.add_argument("--paperspace", action="store_true", help="DXF/DWG: also export paper-space layouts")
+    c.add_argument("--no-recursive", action="store_true", help="do not descend into sub-folders")
+    c.add_argument("--threads", type=int, help="geometry threads (default: CPUs - 1)")
+    c.add_argument("--json", action="store_true", help="machine-readable result on stdout")
+    c.set_defaults(fn=cmd_convert)
+
+    i = sub.add_parser("info", help="summarise a file without writing anything")
+    i.add_argument("path")
+    i.add_argument("--fast", action="store_true", help="skip geometry (IFC)")
+    i.add_argument("--top", type=int, default=20)
+    i.add_argument("--json", action="store_true")
+    i.set_defaults(fn=cmd_info)
+
+    q = sub.add_parser("qc", help="data-quality checks; --fail-on makes it a CI gate")
+    q.add_argument("path")
+    q.add_argument("--fail-on", choices=("error", "warning", "info"), help="exit 1 if any check at this level fails")
+    q.add_argument("--fast", action="store_true", help="skip geometry checks (IFC)")
+    q.add_argument("--rules", help="YAML or JSON file of project rules to check as well")
+    q.add_argument("--bcf", help="IFC: write the issues to this .bcf file, one topic per check")
+    q.add_argument("--bcf-min", choices=("error", "warning", "info"), default="warning", help="lowest severity in the BCF")
+    q.add_argument("--limit", type=int, default=1000)
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(fn=cmd_qc)
+
+    t = sub.add_parser("takeoff", help="quantity take-off grouped by any fields, printed or written to CSV")
+    t.add_argument("path")
+    t.add_argument("--by", help="comma list, e.g. masterformat,ifc_class or storey,ifc_class (default: division, class, type)")
+    t.add_argument("--csv", help="also write the table to this CSV file")
+    t.add_argument("--top", type=int, default=40)
+    t.add_argument("--json", action="store_true")
+    t.set_defaults(fn=cmd_takeoff)
+
+    ii = sub.add_parser("ids", help="check an IFC model against a buildingSMART IDS file (exit 1 on failure)")
+    ii.add_argument("path")
+    ii.add_argument("ids_file")
+    ii.add_argument("--limit", type=int, default=50)
+    ii.add_argument("--json", action="store_true")
+    ii.set_defaults(fn=cmd_ids)
+
+    e = sub.add_parser("estimate", help="price an IFC model's quantities from a unit-price book")
+    e.add_argument("path")
+    e.add_argument("--prices", required=True, help="CSV or JSON price book (see examples/prices.csv)")
+    e.add_argument("--currency", default="")
+    e.add_argument("--json", action="store_true")
+    e.set_defaults(fn=cmd_estimate)
+
+    d = sub.add_parser("diff", help="compare two versions of a model or drawing")
+    d.add_argument("old")
+    d.add_argument("new")
+    d.add_argument("-o", "--out", help="write changes.csv, diff.xlsx, diff.glb and changes.bcf (IFC) to this folder")
+    d.add_argument("--force", action="store_true")
+    d.add_argument("--move-tolerance", type=float, default=0.001, help="metres (IFC) or drawing units (DXF)")
+    d.add_argument("--json", action="store_true")
+    d.set_defaults(fn=cmd_diff)
+
+    sub.add_parser("doctor", help="show installed readers and DWG converters").set_defaults(fn=cmd_doctor)
+    sub.add_parser("mcp", help="run the MCP server over stdio").set_defaults(fn=cmd_mcp)
+
+    a = ap.parse_args(argv)
+    try:
+        return a.fn(a)
+    except KeyboardInterrupt:
+        return 130
+    except Exception as exc:  # show the message, not a traceback, for expected problems
+        from .core import UnsupportedFormat
+        from .dxf import DwgConverterMissing
+
+        from .estimate import PriceBookError
+        from .idscheck import IdsError
+        from .rules import RulesError
+
+        if isinstance(exc, (UnsupportedFormat, DwgConverterMissing, FileNotFoundError, RulesError, PriceBookError, IdsError)):
+            print(str(exc), file=sys.stderr)
+            return 2
+        raise
+
+
+if __name__ == "__main__":
+    sys.exit(main())

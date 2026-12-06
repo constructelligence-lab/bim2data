@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bim2data"
+version = "0.1.0"
+description = "Open converters for BIM and CAD data: IFC, DXF and DWG to Excel, CSV, JSONL, SQLite, GLB and SVG, with take-off quantities, cost estimates, MasterFormat/Uniformat mapping, IDS validation, data-quality checks, model diff and an MCP server."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Constructelligence" }]
+keywords = ["ifc-to-excel", "ifc-to-json", "ifc-to-csv", "dwg-to-excel", "dxf-to-excel", "revit-to-excel", "quantity-surveying", "cost-estimation", "5d-bim", "ids", "buildingsmart", "bcf", "ifcopenshell", "ezdxf", "openbim", "bim-data", "ifc", "bim", "dxf", "dwg", "cad", "revit", "excel", "gltf", "glb", "quantity-takeoff", "masterformat", "uniformat", "mcp", "mcp-server", "construction", "aec", "converter", "ai-agents"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Operating System :: OS Independent",
+    "License :: OSI Approved :: MIT License",
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: GIS",
+    "Topic :: File Formats",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.12",
+    "Environment :: Console",
+    "Topic :: Multimedia :: Graphics :: 3D Modeling",
+]
+dependencies = [
+    "ifcopenshell>=0.8",
+    "ezdxf>=1.1",
+    "openpyxl>=3.1",
+    "numpy",
+    "pillow",
+]
+
+[project.optional-dependencies]
+yaml = ["pyyaml"]
+ids = ["ifctester"]
+parquet = ["pyarrow"]
+all = ["pyyaml", "ifctester", "pyarrow"]
+test = ["pytest", "pyyaml", "ifctester", "pyarrow"]
+
+[project.urls]
+Homepage = "https://constructelligence.co"
+Documentation = "https://github.com/constructelligence-lab/bim2data#readme"
+Changelog = "https://github.com/constructelligence-lab/bim2data/blob/main/CHANGELOG.md"
+Repository = "https://github.com/constructelligence-lab/bim2data"
+Issues = "https://github.com/constructelligence-lab/bim2data/issues"
+
+[project.scripts]
+bim2data = "bim2data.cli:main"
+
+[tool.setuptools]
+packages = ["bim2data"]

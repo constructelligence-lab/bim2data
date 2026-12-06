@@ -1,0 +1,501 @@
+# bim2data: convert IFC, DXF and DWG to Excel, CSV, JSON, SQLite and 3D, with quantity take-off, QC and cost estimates
+
+**bim2data** is a free, open-source Python tool and command-line program that turns BIM and CAD
+files into data. Give it an **IFC** model or a **DXF/DWG** drawing (or a folder of them) and it
+writes an Excel workbook, CSV tables, JSON Lines, a SQLite database, a GLB 3D model, an SVG plan,
+BCF issues and a one-page HTML report. Revit users export IFC first (see [Revit and DWG](#revit-and-dwg)).
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#common-tasks">Common tasks</a> ·
+  <a href="#how-it-compares">Compare</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+<p align="center">
+  <img alt="Input: IFC, DXF, DWG" src="https://img.shields.io/badge/input-IFC%20%C2%B7%20DXF%20%C2%B7%20DWG-0071e3?style=flat-square">
+  <img alt="IFC 2x3, 4, 4.3" src="https://img.shields.io/badge/IFC-2x3%20%C2%B7%204%20%C2%B7%204.3-0071e3?style=flat-square">
+  <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9%2B-1d1d1f?style=flat-square">
+  <img alt="MCP server" src="https://img.shields.io/badge/MCP-10%20tools-6d4aff?style=flat-square">
+  <img alt="Offline" src="https://img.shields.io/badge/runs-offline-34c759?style=flat-square">
+  <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-6e6e73?style=flat-square">
+</p>
+
+```bash
+pip install git+https://github.com/constructelligence-lab/bim2data
+bim2data convert model.ifc        # Excel, CSV, JSON, SQLite, GLB, BCF and an HTML report, next to the file
+```
+
+<p align="center">
+  <img src="docs/how-it-works.svg" alt="bim2data reads IFC, DXF and DWG files, classifies, measures, checks, estimates and compares them, and writes Excel, CSV, JSON, SQLite, GLB, SVG, BCF and HTML reports. Use it from the command line, Python, an MCP server or a GitHub Action." width="900">
+</p>
+
+It also does the work that usually comes after conversion:
+
+- **Quantity take-off** by MasterFormat division, Uniformat II code, IFC class, type and location, in SI
+  units, from the model's own quantity sets plus volumes and areas computed from geometry.
+- **Door, window and room schedules**, and a **cost estimate** from your own unit-price book.
+- **Data-quality checks**, your own **project rules** (YAML) and **buildingSMART IDS** validation, with a
+  `--fail-on` CI gate, a GitHub Action and BCF export for Solibri, BIMcollab, Revit and Bonsai.
+- **Model diff**: what was added, removed, moved or changed between two versions, with a colour-coded 3D diff.
+- **SQL** over any model, a **Python API**, and an **MCP server** so Claude, Cursor or any MCP client can
+  inspect, query, take off, price and diff models on your machine.
+
+MIT licence. Runs offline on Windows, macOS and Linux. Reads IFC2x3, IFC4 and IFC4.3 (bridges, roads, rail).
+
+## Contents
+
+- [Common tasks](#common-tasks)
+- [What you get](#what-you-get)
+- [Quick start](#quick-start)
+- [Take-off and classification](#take-off-and-classification)
+- [Schedules, cost estimate and HTML report](#schedules-cost-estimate-and-html-report)
+- [IDS and Parquet](#ids-does-the-model-carry-the-data-it-should)
+- [Data-quality checks](#data-quality-checks)
+- [Project rules](#project-rules)
+- [Compare two versions](#compare-two-versions)
+- [In CI: GitHub Action and Docker](#in-ci-github-action-and-docker)
+- [Query with SQL](#query-with-sql)
+- [Use it from Claude, Cursor or any MCP client](#use-it-from-claude-cursor-or-any-mcp-client)
+- [Python API](#python-api)
+- [Revit and DWG](#revit-and-dwg)
+- [How it compares](#how-it-compares)
+- [Tested on](#tested-on)
+- [Limits](#limits)
+- [FAQ](#faq)
+
+## Common tasks
+
+**How do I convert an IFC file to Excel?** `bim2data convert model.ifc --to xlsx`. The workbook has
+Summary, Quantities, QC, Elements and Properties sheets.
+
+**How do I convert IFC to CSV or JSON?** `bim2data convert model.ifc --to csv,jsonl`. One row per element
+with every property as a `Pset.Property` column, or one nested JSON record per line.
+
+**How do I get a quantity take-off from an IFC model?** The `Quantities` table groups counts, volumes,
+areas and lengths by MasterFormat, class, type and location. See [Take-off and classification](#take-off-and-classification).
+
+**How do I price an IFC model?** `bim2data estimate model.ifc --prices prices.csv`. See
+[Schedules, cost estimate and HTML report](#schedules-cost-estimate-and-html-report).
+
+**How do I get a door and window schedule from a model or a DWG?** IFC conversions include
+`schedule_doors`, `schedule_windows` and `schedule_rooms`. For DXF/DWG, the `blocks` table lists every block
+with its attribute tags, which is the schedule most drawings already contain.
+
+**Can I convert Revit (.rvt) to Excel?** Export IFC from Revit, then convert that. No open-source tool reads
+`.rvt` directly. See [Revit and DWG](#revit-and-dwg).
+
+**How do I convert DWG or DXF to Excel, CSV or SVG?** `bim2data convert plan.dwg`. DXF is read directly;
+DWG needs the free ODA File Converter or LibreDWG installed.
+
+**How do I convert IFC to GLB (glTF) for the web?** `bim2data convert model.ifc --to glb`. One node per
+element, named by GlobalId, with IFC colours.
+
+**How do I compare two versions of a BIM model?** `bim2data diff v1.ifc v2.ifc -o changes/`.
+
+**How do I check an IFC model against an IDS file?** `bim2data ids model.ifc requirements.ids`.
+
+**How do I let an AI assistant read my BIM model?** Run `bim2data mcp` as an MCP server. See
+[Use it from Claude, Cursor or any MCP client](#use-it-from-claude-cursor-or-any-mcp-client).
+
+## What you get
+
+`bim2data convert house.ifc` writes `house.ifc.bim2data/` next to the file. It never overwrites an
+existing output folder unless you pass `--force`.
+
+| File | IFC model | DXF / DWG drawing |
+| --- | --- | --- |
+| `.xlsx` | Summary, QC summary, Quantities, Classes, QC issues, Elements, Properties | Summary, QC summary, Layers, Blocks, Text, QC issues, Entities, Properties |
+| `.elements.csv` / `.entities.csv` | One row per element; every property is a `Pset.Property` column | One row per entity: layer, type, block, attributes, text, length, area |
+| `.properties.csv` | Long form: element, set, property, value. It never gets too wide for Excel | Block attributes in long form |
+| `.quantities.csv` | Count and summed quantities by division, class, type and location | |
+| `.layers.csv` `.blocks.csv` `.text.csv` | | Lengths and areas per layer (in metres when units are known); block counts with attribute tags, i.e. the door, window and fixture schedule hiding in most drawings; all text |
+| `.qc_summary.csv` `.qc_issues.csv` | Each check and each failing element | Each check and each failing entity |
+| `.jsonl` | One full, nested record per element | One full record per entity |
+| `.sqlite` | All of the above as tables, plus `record_json` for `json_extract` | Same |
+| `.glb` | 3D model, one node per element named by its GlobalId, IFC colours | |
+| `.svg` | | The model-space plan on an A3 sheet |
+| `.report.html` | One-page report: summary, schedules, QC, take-off, estimate | open in any browser |
+| `.qc.bcf` | BCF 2.1: one topic per failing check, with the elements selected | |
+| `manifest.json` | Source SHA-256, schema, units, counts, warnings and files written | Same |
+
+Each IFC element record holds the following:
+
+- **Identity:** GlobalId, class, predefined type, name, tag.
+- **Type and materials:** type name and class, materials.
+- **Location:** site, facility (building, bridge, road, railway), facility part, storey, container and parent assembly.
+- **Properties:** every property set, type property set and quantity set.
+- **Classification:** classification references written by the author (Uniclass, OmniClass…), plus bim2data's MasterFormat and Uniformat mapping and how it was made.
+- **Geometry:** bounding box, volume, surface area and footprint area.
+
+## Quick start
+
+```bash
+bim2data convert model.ifc                      # everything, into model.ifc.bim2data/
+bim2data convert drawings/ -o out/              # a whole folder, recursively
+bim2data convert plan.dxf --to xlsx,svg         # just some formats
+bim2data info model.ifc                         # summary on screen, nothing written
+bim2data takeoff model.ifc --by storey,ifc_class --csv takeoff.csv
+bim2data estimate model.ifc --prices prices.csv # price the take-off
+bim2data ids model.ifc requirements.ids         # buildingSMART IDS check
+bim2data qc model.ifc --fail-on error           # exit 1 if any error-level check fails
+bim2data qc model.ifc --rules rules.yaml --bcf issues.bcf
+bim2data diff model-v1.ifc model-v2.ifc -o changes/
+bim2data doctor                                 # what is installed, DWG converter status
+bim2data mcp                                    # run the MCP server over stdio
+```
+
+Add `--json` to `convert`, `info`, `qc` or `diff` for machine-readable output.
+
+Try it on the samples in [`examples/`](examples): a two-storey house in IFC4 (with a planted
+duplicate wall and an unclassified proxy), a changed version of it, a DXF floor plan and a rules
+file. `python examples/make_samples.py` rebuilds them from code.
+
+## Take-off and classification
+
+The **Quantities** table groups elements by MasterFormat division, IFC class, type and location. For
+each group it sums the quantities that add up: volumes, areas, lengths and weights. It never sums
+dimensions like width or height. It shows two sources side by side:
+
+- **The model's quantity sets** (`Qto_WallBaseQuantities.NetVolume` and so on). These are what the
+  author's tool calculated. Many exports leave them out: in Revit, tick *Export base quantities*.
+- **Geometry**: `geometry_volume_m3` and `geometry_footprint_area_m2`, computed from each element's
+  triangulated shape after openings are cut.
+
+Both are in **SI units: m, m², m³ and kg**. Exporters mix units (Revit often writes lengths in
+millimetres and areas in square metres), so each quantity is converted using its own unit.
+
+`elements_with_qto` says how many elements in each group carried quantity sets, so a partial
+total is never mistaken for a full one. When the two sources disagree, look before you price.
+
+**MasterFormat and Uniformat** codes are an *indicative* mapping that puts each element where an
+estimator would start:
+
+- **Walls and frames** are refined by material keywords: concrete → 03, masonry → 04, steel → 05,
+  timber → 06, gypsum → 09.
+- **Walls and doors** are refined by `IsExternal`: exterior wall B2010 or partition C1010, exterior door B2030 or interior door C1020.
+- **Slabs and coverings** are refined by predefined type: base slab A1030, roof B1020, ceiling C3030, flooring C3020.
+
+About 110 IFC classes are mapped, including IFC4.3 infrastructure (tracks, rails, pavements, kerbs,
+earthworks, bearings, surface features). Every record carries `classification_basis`, such as
+`ifc_class+material+IsExternal`, so nobody mistakes a guess for a fact. Classifications the author
+wrote into the model are exported untouched in `classifications`.
+
+## Schedules, cost estimate and HTML report
+
+Every IFC conversion writes door, window and room schedules (`schedule_doors`, `schedule_windows`,
+`schedule_rooms`, `schedule_area_by_storey`) with sizes in metres, areas in m², fire ratings and storeys.
+
+Give it a unit-price book and it prices the model:
+
+```bash
+bim2data estimate model.ifc --prices examples/prices.csv --currency USD
+bim2data convert model.ifc --prices examples/prices.csv      # adds estimate sheets to the Excel file
+```
+
+A price line says what it matches (`ifc_class`, `masterformat`, `type_name`, `material`, `predefined_type`;
+blank matches anything), a `unit` (`m3`, `m2`, `m`, `ea`) and a `rate`. The most specific line wins.
+Quantities come from the model's own `Qto_*` where present, otherwise from geometry; each line says which.
+Elements with no price line, or no quantity in the requested unit, are listed in `estimate_unpriced` and
+left out of the total, with the percentage priced. It is a first-pass check against the model, not a bid.
+
+`convert` also writes `<file>.report.html`: one self-contained page (no scripts, no network) with the
+summary, class chart, data-quality table, schedules, take-off and estimate. Email it or attach it.
+
+## IDS: does the model carry the data it should?
+
+[IDS](https://github.com/buildingSMART/IDS) is buildingSMART's open standard for stating what data a model
+must contain ("every door has a fire rating"). bim2data runs the reference checker and ties each failure
+back to the element, its storey and the reason:
+
+```bash
+pip install "bim2data[ids]"
+bim2data ids model.ifc examples/sample.ids          # exit 1 if a required specification fails
+bim2data convert model.ifc --ids requirements.ids   # adds ids_summary / ids_failures to every output
+```
+
+Use IDS for the standard, shareable requirements and `--rules` for quick project checks.
+
+## Parquet
+
+`bim2data convert model.ifc --to parquet` writes one Parquet file per table, for pandas, DuckDB or Spark
+(`pip install "bim2data[parquet]"`). It is not in the default set because it needs an optional dependency.
+
+## Data-quality checks
+
+| Check | Severity | What it catches |
+| --- | --- | --- |
+| `duplicate_globalid` | error | Two elements share a GlobalId; links to other tools break |
+| `no_location` | warning | Element not placed in any site, building, storey or facility part |
+| `no_name` | warning | Element without a Name |
+| `proxy_element` | warning | `IfcBuildingElementProxy`: the authoring tool could not say what it is |
+| `no_material` | warning | Built element (wall, slab, door…) without a material |
+| `possible_duplicate` | warning | Same class, type, location and bounding box as another element: modelled twice |
+| `no_geometry` / `zero_volume` | warning | No shape (aggregates whose parts have shapes are exempt), or a solid with no measurable volume |
+| `space_no_number` | warning | Room without a name or number |
+| `no_type` / `no_properties` / `unclassified` | info | Gaps that break type schedules, property reports and the take-off mapping |
+| `drawing_units_missing` | warning | DXF without `$INSUNITS`: lengths are in unknown units |
+| `duplicate_entity` | warning | An exact copy on top of another line, arc, block or text, which double-counts take-offs |
+| `zero_length` | warning | Zero-length line or polyline |
+| `layer_zero` / `hidden_layer_content` / `block_without_attributes` | info | Content a layer-based take-off would miss or that nobody can see |
+
+The report says how many elements pass every error and warning check. It does not invent a
+weighted "quality score". In CI, `bim2data qc model.ifc --fail-on error` exits 1 when an
+error-level check fails. `--bcf issues.bcf` writes the failures as BCF 2.1 topics (validated
+against the buildingSMART schema), so they open in coordination tools with the elements selected.
+
+## Project rules
+
+Write your employer's information requirements once and check every model against them:
+
+```yaml
+rules:
+  - name: External walls carry a fire rating
+    select: {ifc_class: IfcWall, Pset_WallCommon.IsExternal: true}
+    require: [Pset_WallCommon.FireRating]
+    severity: error
+  - name: Door marks are unique
+    select: {ifc_class: "IfcDoor*"}
+    unique: [tag]
+  - name: Wall names follow the W-number scheme
+    select: {ifc_class: IfcWall}
+    pattern: {name: "^W\\d{3}$"}
+  - name: Wall thickness is between 50 and 600 mm
+    select: {ifc_class: IfcWall}
+    range: {Qto_WallBaseQuantities.Width: [0.05, 0.6]}
+  - name: Only approved layers
+    select: {type: [LINE, LWPOLYLINE]}
+    allowed: {layer: ["A-*", "S-*"]}
+```
+
+Fields are the CSV column names. `select` takes values, lists or glob patterns. The checks are
+`require`, `unique`, `pattern`, `range`, `allowed` and `forbid`. Each rule shows up in the QC
+summary next to the built-in checks, with how many elements it selected. YAML needs `pyyaml`;
+JSON works with no extra install. See [`examples/rules.yaml`](examples/rules.yaml).
+
+## Compare two versions
+
+```text
+$ bim2data diff examples/sample-house.ifc examples/sample-house-v2.ifc
+17 matched · 1 added · 1 removed · 2 modified · 15 unchanged
+
+  ifc_class        added  removed  modified
+  IfcWall          0      1        1
+  IfcLightFixture  1      0        0
+  IfcColumn        0      0        1
+
+quantity change
+  masterformat  ifc_class        count_change  volume_change_m3
+  04            IfcWall          -1            -7.2
+  09            IfcWall          0             0.3
+  26            IfcLightFixture  1             0.0
+```
+
+Elements are matched by GlobalId, which survives re-export from the same authoring model.
+DXF entities are matched by handle. For every matched element the diff compares every
+attribute, property and quantity, the bounding-box centre (`centre_shift`, so moves show) and
+the computed volume. With `-o`, it writes `changes.csv`, `field_changes.csv`, `quantity_change.csv`
+and `diff.xlsx`. For IFC it also writes `diff.glb`, one model coloured by change (added green,
+modified orange, removed red, unchanged translucent grey), and `changes.bcf`. If under 20% of ids
+match, it warns that the files may not be versions of one model.
+
+## In CI: GitHub Action and Docker
+
+Gate pull requests on model quality:
+
+```yaml
+- uses: constructelligence-lab/bim2data@v0.1.0
+  with:
+    files: models/
+    rules: models/rules.yaml
+    fail-on: error
+    convert: true        # also upload the Excel/CSV/SQLite/GLB/BCF as a build artifact
+```
+
+Or run it in a container, which includes LibreDWG for DWG where the base image packages it:
+
+```bash
+docker build -t bim2data .
+docker run --rm -v "$PWD:/data" bim2data convert /data/model.ifc
+```
+
+## Query with SQL
+
+Every conversion includes a SQLite file: `elements` (or `entities`), `properties`, `quantities`,
+`qc_issues`, the other tables, and `record_json` for anything nested.
+
+```sql
+-- concrete volume by storey, from geometry
+SELECT storey, ROUND(SUM(json_extract(record_json, '$.geometry.volume_m3')), 2) AS m3
+FROM elements WHERE masterformat = '03' GROUP BY storey;
+
+-- every fire-rated element
+SELECT e.ifc_class, e.name, p.value AS fire_rating
+FROM properties p JOIN elements e ON e.id = p.id
+WHERE p.name = 'FireRating' AND p.value <> '';  -- properties: id, kind, set_name, name, value
+
+-- door schedule from a DWG: one row per door block with its attributes
+SELECT id, layer, block, json_extract(record_json, '$.attributes.MARK') AS mark
+FROM entities WHERE type = 'INSERT' AND layer LIKE '%DOOR%';
+```
+
+It works with `sqlite3`, DuckDB, DBeaver, Excel's ODBC driver and pandas.
+
+## Use it from Claude, Cursor or any MCP client
+
+`bim2data mcp` is an MCP server over stdio. It opens no port and makes no network connections.
+
+```bash
+claude mcp add bim2data -- bim2data mcp        # Claude Code
+```
+
+```json
+{ "mcpServers": { "bim2data": { "command": "bim2data", "args": ["mcp"] } } }
+```
+
+The second snippet goes in the MCP settings of Claude Desktop, Cursor or VS Code.
+
+| Tool | Ask it things like |
+| --- | --- |
+| `inspect_file` | "What's in this model?" "What units is this drawing in?" |
+| `query_elements` | "List the 60-minute doors" "Which walls on level 2 are external?" |
+| `quantity_takeoff` | "Concrete volume by storey" "Block counts by layer" |
+| `qc_report` | "Is this model fit to price from?" "Check it against our rules file" |
+| `describe_tables` / `sql_query` | Anything else, as a read-only SELECT |
+| `diff_files` | "What changed between the tender model and this one?" |
+| `convert_file` | "Give me the Excel for this" (the only tool that writes files) |
+
+[AGENTS.md](AGENTS.md) has instructions for AI agents and coding assistants using bim2data.
+
+## Python API
+
+```python
+from bim2data import read, convert
+from bim2data.diff import diff_datasets
+
+ds = read("model.ifc")                         # nothing written
+walls = [r for r in ds.records if r["ifc_class"] == "IfcWall"]
+ds.tables["quantities"]                          # the take-off table
+ds.tables["qc_summary"]                          # the checks
+
+convert("plan.dxf", formats=["xlsx", "svg"])     # writes plan.dxf.bim2data/
+diff_datasets(read("v1.ifc"), read("v2.ifc")).meta
+```
+
+## Revit and DWG
+
+**Revit (.rvt, .rfa) is a closed format.** No open-source library can read it. The converters that
+do read it are built on a commercial SDK, and bim2data does not pretend otherwise: it tells you to
+export IFC.
+
+In Revit: *File › Export › IFC*. Choose *IFC4 Reference View* and tick *Export base quantities* so
+the take-off has the author's quantities. With Revit open,
+[revit-mcp](https://github.com/constructelligence-lab/revit-mcp) can do the export for you.
+
+**DWG is closed too.** bim2data converts it to DXF with a free converter it finds on your machine,
+then reads the DXF:
+
+- [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter): free, closed
+  source, the most faithful.
+- [LibreDWG](https://www.gnu.org/software/libredwg/): open source (GPL-3.0), provides `dwg2dxf`.
+  `brew install libredwg`, `apt install libredwg-tools`, or set `BIM2DATA_DWG2DXF` to its path.
+
+`bim2data doctor` shows which converter it found. If you have neither, save as DXF from your CAD tool.
+
+## How it compares
+
+DDC's [cad2data](https://github.com/datadrivenconstruction/cad2data-Revit-IFC-DWG) is the
+best-known free converter of this kind. This is a fair reading of its README as of December 2026:
+
+| | bim2data | DDC cad2data |
+| --- | --- | --- |
+| Converter licence | **MIT, open source** | Non-commercial EULA, closed binaries (workflows and docs are MIT) |
+| Revit .rvt / .rfa | Via IFC export | **Native, no Revit needed** |
+| DWG | Via ODA File Converter or LibreDWG | **Native** |
+| DXF input | **Yes** | DWG only (DXF is an output) |
+| IFC schemas | IFC2x3, IFC4, **IFC4.3 (bridges, roads, rail)** | IFC2x3, IFC4 |
+| Outputs | Excel, CSV, JSONL, SQLite, GLB, SVG, BCF | Excel, CSV, JSONL, SQLite, GLB, glTF, OBJ, IFC, SVG, DXF |
+| Quantities | Quantity sets converted to SI, **plus volumes and areas computed from geometry** | From the source model |
+| MasterFormat / Uniformat | **Built in, offline, says how each code was chosen** | AI classification in an n8n workflow (needs your API credentials) |
+| Rules, diff, BCF | Built into the same tool | Separate `ddc-tools` package |
+| MCP server, CI | Built in; GitHub Action and Dockerfile | Separate integrations; Docker and GitHub Action |
+| Use as a Python library | **Yes** | No (command-line executables) |
+| Platforms | Anywhere Python runs | Windows, Linux and macOS builds |
+
+Use cad2data when you need to read `.rvt` without Revit, or output formats bim2data does not
+write. Use bim2data when you want open-source code you can read, change and ship in a commercial
+product, IFC4.3 infrastructure models, or classification and take-off without an AI service.
+
+## Tested on
+
+Seven [buildingSMART sample files](https://github.com/buildingSMART/Sample-Test-Files) across three
+schemas, plus the samples in `examples/`. Every file converted with no errors. On the 32 elements
+that carry both, the volume computed from geometry matched the author's `NetVolume` with a median
+difference of 0.00001%, and every one was within 0.0001%.
+
+| File | Schema | Elements | Classified | With geometry | Located |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Infra-Bridge | IFC2X3 | 68 | 59 | 48 | 68 |
+| Infra-Plumbing | IFC2X3 | 29 | 28 | 27 | 29 |
+| Building-Architecture | IFC4 | 15 | 12 | 13 | 15 |
+| Building-Hvac | IFC4 | 6 | 4 | 5 | 6 |
+| Building-Structural | IFC4 | 17 | 15 | 16 | 17 |
+| Infra-Rail | IFC4X3 | 75 | 74 | 73 | 75 |
+| Infra-Road | IFC4X3 | 55 | 54 | 53 | 55 |
+
+Every unclassified element is an `IfcBuildingElementProxy`, which carries no information to
+classify by. Most elements without geometry are element assemblies, whose parts carry the shapes.
+DXF reading was also checked against drawings from the ezdxf test suite: clipped blocks, uncommon
+entities, heavy text and georeferenced drawings.
+
+## Limits
+
+- **Quantities are a starting point to check, not a priced estimate.** Geometry volumes come from
+  triangulated shapes and are exact for closed solids. Open or badly modelled shapes are flagged
+  `zero_volume`. Complex quantities (`IfcPhysicalComplexQuantity`) are not read.
+- **The MasterFormat and Uniformat mapping works at division level** and is indicative. It does not
+  read specifications.
+- **Hatch areas** treat the first boundary as the outside and later ones as holes, which is right
+  for the common case. Polyline bulges and arcs are measured as true arcs.
+- **Very large models:** Excel stops at 1,048,576 rows and 16,000 columns. When it does, the CSV,
+  JSONL and SQLite outputs are complete and a warning says so.
+- **DXF handles** change when content is pasted into a new drawing, so diff DXF versions of the same file.
+- **ifcXML** is not read; save as IFC-SPF (`.ifc`) or `.ifczip`.
+
+## FAQ
+
+**What is bim2data?** An open-source Python library and CLI that reads IFC, DXF and DWG files and writes
+spreadsheets, databases, 3D models and reports, plus quantity take-off, QC, cost estimates and model diff.
+
+**Is it free?** Yes. MIT licence, including for commercial use.
+
+**Does it need Revit, AutoCAD or an internet connection?** No. It runs offline. DWG needs a free converter
+(ODA File Converter or LibreDWG); DXF and IFC need nothing extra.
+
+**Which IFC versions work?** IFC2x3, IFC4 and IFC4.3, as `.ifc` or `.ifczip`.
+
+**Is the take-off accurate enough to bid from?** It is a check against the model, not a bid. Quantities come
+from the author's quantity sets where present and from geometry otherwise, and the output says which.
+On buildingSMART samples, geometry volumes matched the authors' within 0.0001%.
+
+**Can it read Revit files?** Not directly; nothing open source can. Export IFC4 with base quantities.
+
+**Can I use it from Python?** Yes: `from bim2data import read, convert`. See [Python API](#python-api).
+
+**How is it different from DDC cad2data?** See [How it compares](#how-it-compares): bim2data is MIT-licensed,
+reads DXF and IFC4.3, and classifies offline; cad2data reads `.rvt` and DWG natively.
+
+## Contributing
+
+Issues and pull requests are welcome, especially IFC classes to map, QC checks you rely on, and sample
+files that break it. Run the tests with `pip install -e .[test] && pytest`.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE). bim2data uses IfcOpenShell (LGPL-3.0), ezdxf (MIT), openpyxl (MIT),
+NumPy (BSD), Pillow (MIT-CMU) and optionally PyYAML (MIT) as installed libraries. See [NOTICE.md](NOTICE.md).
+
+Made by [Constructelligence](https://constructelligence.co) as part of
+[constructelligence-lab](https://github.com/constructelligence-lab): open data, tools and guides for
+construction.

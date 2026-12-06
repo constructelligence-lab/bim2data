@@ -1,0 +1,8 @@
+code,description,ifc_class,masterformat,type_name,material,unit,rate
+03-30,Cast-in-place concrete columns,IfcColumn,,,,m3,420
+03-31,Concrete slabs,IfcSlab,,,,m2,95
+04-20,Masonry partitions,IfcWall,,,,m3,310
+09-29,Gypsum partitions,IfcWall,09,,,m3,260
+08-11,Doors,IfcDoor,,,,ea,780
+08-50,Windows,IfcWindow,,,,ea,640
+05-12,Structural steel beams,IfcBeam,,,,m,115

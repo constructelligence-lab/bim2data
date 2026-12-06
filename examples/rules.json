@@ -1,0 +1,61 @@
+{
+  "rules": [
+    {
+      "name": "External walls carry a fire rating",
+      "select": {
+        "ifc_class": "IfcWall",
+        "Pset_WallCommon.IsExternal": true
+      },
+      "require": [
+        "Pset_WallCommon.FireRating"
+      ],
+      "severity": "error"
+    },
+    {
+      "name": "Doors carry a fire rating",
+      "select": {
+        "ifc_class": "IfcDoor*"
+      },
+      "require": [
+        "Pset_DoorCommon.FireRating"
+      ]
+    },
+    {
+      "name": "Element names are unique per class",
+      "select": {
+        "ifc_class": "IfcWall"
+      },
+      "unique": [
+        "name"
+      ]
+    },
+    {
+      "name": "Wall names follow the W-number scheme",
+      "select": {
+        "ifc_class": "IfcWall"
+      },
+      "pattern": {
+        "name": "^W\\d{3}$"
+      }
+    },
+    {
+      "name": "Wall thickness is between 50 and 600 mm",
+      "select": {
+        "ifc_class": "IfcWall"
+      },
+      "range": {
+        "Qto_WallBaseQuantities.Width": [
+          0.05,
+          0.6
+        ]
+      },
+      "severity": "info"
+    },
+    {
+      "name": "No generic proxies",
+      "forbid": {
+        "ifc_class": "IfcBuildingElementProxy"
+      }
+    }
+  ]
+}

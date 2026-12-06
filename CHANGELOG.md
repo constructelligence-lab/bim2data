@@ -1,0 +1,17 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+First version.
+
+- Reads IFC2x3, IFC4 and IFC4.3 (`.ifc`, `.ifczip`), DXF, and DWG through the ODA File Converter or LibreDWG.
+- Writes Excel, CSV, JSONL, SQLite, GLB (IFC), SVG (DXF/DWG), BCF 2.1 (IFC) and a manifest.
+- Take-off quantities from quantity sets and from geometry, grouped by MasterFormat division,
+  Uniformat II code, class, type and location.
+- Built-in data-quality checks, project rules (YAML/JSON), and a `--fail-on` CI gate.
+- `diff` between two versions, with field-level changes, quantity change, a coloured diff GLB and BCF topics.
+- Door, window and room schedules; `estimate` command and `--prices` for 5D cost estimates from a unit-price book;
+  a self-contained HTML report.
+- `takeoff` command (group by any field, CSV out). Fixed: the MCP take-off summed dimensions such as width.
+- `ids` command and `--ids`: validate against buildingSMART IDS (optional `ifctester`); optional Parquet output.
+- MCP server with ten tools (adds `estimate_cost`, `get_schedule`), a GitHub Action and a Dockerfile.

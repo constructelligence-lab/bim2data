@@ -1,0 +1,5 @@
+.venv
+**/*.bim2data
+.git
+.pytest_cache
+**/__pycache__

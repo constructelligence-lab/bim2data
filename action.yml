@@ -1,0 +1,58 @@
+name: bim2data model check
+description: Check IFC models and DXF drawings with bim2data's data-quality checks and your project rules, and fail the build on errors.
+branding:
+  icon: check-square
+  color: blue
+inputs:
+  files:
+    description: Files or folders to check, space separated
+    required: true
+  rules:
+    description: Optional YAML or JSON rules file
+    required: false
+    default: ""
+  fail-on:
+    description: Fail when a check at this level fails (error, warning or info)
+    required: false
+    default: error
+  convert:
+    description: Also convert to Excel/CSV/JSONL/SQLite/GLB/SVG/BCF and upload as an artifact (true/false)
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - shell: bash
+      run: pip install --quiet "${{ github.action_path }}" pyyaml
+    - shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+        RULES: ${{ inputs.rules }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        status=0
+        rules_arg=()
+        [ -n "$RULES" ] && rules_arg=(--rules "$RULES")
+        for f in $(python -c "import sys; from bim2data.core import find_inputs; print('\n'.join(find_inputs(sys.argv[1:])))" $FILES); do
+          echo "::group::$f"
+          bim2data qc "$f" "${rules_arg[@]}" --fail-on "$FAIL_ON" || status=1
+          echo "::endgroup::"
+        done
+        exit $status
+    - if: ${{ always() && inputs.convert == 'true' }}
+      shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+        RULES: ${{ inputs.rules }}
+      run: |
+        rules_arg=()
+        [ -n "$RULES" ] && rules_arg=(--rules "$RULES")
+        bim2data convert $FILES -o bim2data-output --force "${rules_arg[@]}"
+    - if: ${{ always() && inputs.convert == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: bim2data-output
+        path: bim2data-output

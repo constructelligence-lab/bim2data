@@ -1,0 +1,10 @@
+# bim2data
+
+> Open-source (MIT) Python library and CLI that converts IFC, DXF and DWG files to Excel, CSV, JSONL, SQLite, GLB, SVG, BCF, Parquet and HTML, and adds quantity take-off (MasterFormat/Uniformat, SI units), door/window/room schedules, unit-price cost estimates, data-quality checks, project rules, buildingSMART IDS validation, model diff and an MCP server. Revit files must be exported to IFC first.
+
+- [README](README.md): features, common tasks, FAQ, comparison with DDC cad2data
+- [AGENTS.md](AGENTS.md): units, field names and conventions for AI agents
+- [CHANGELOG.md](CHANGELOG.md)
+- [examples/](examples): sample IFC, DXF, rules, IDS and price book
+
+Key commands: `bim2data convert|info|qc|ids|estimate|diff|doctor|mcp`
