@@ -8,6 +8,8 @@
   `element_counts` tables, in every tabular output format. Optional extras: `plans` (OpenCV); Ultralytics is
   installed by the user. Without a scale, detect estimates one from the doors it finds; `--tta` adds a mirrored
   pass. `label` turns closed outlines on room/area layers into `room` polygons.
+- `detect` on DXF/DWG: block names plus model votes pooled per block definition (`block_classes`,
+  `name_model_conflicts`; counts say how each was derived).
 
 ## 0.1.0 (unreleased)
 

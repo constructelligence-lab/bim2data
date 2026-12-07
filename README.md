@@ -425,6 +425,11 @@ the doors it finds (a door is taken as 0.85 m) and re-reads the plan at the mode
 scale was estimated. `--tta` also reads each tile mirrored. Closed outlines on room/area layers become `room`
 labels. These are model estimates: check them against the plan.
 
+Given a DXF or DWG, **detect** combines both readings. It renders the drawing, runs the model, and for each block
+definition pools the model's votes over every insert of it. A block whose name already says what it is keeps that
+class. An unnamed one takes the model's class when the votes agree, and a name the model disputes is listed in
+`name_model_conflicts`. `element_counts` says which counts came from block names, model votes or the model alone.
+
 ## Python API
 
 ```python

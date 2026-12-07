@@ -289,18 +289,8 @@ def _cluster(boxes: List[Tuple[float, float, float, float]], gap: float) -> List
 # ---------------------------------------------------------------- label a drawing
 
 
-def label_drawing(path: str, out_dir: str, rules_path: Optional[str] = None, px_per_m: float = PX_PER_M,
-                  tile_px: int = TILE_PX, units: Optional[float] = None, keep_empty: bool = False,
-                  supersample: int = 2) -> Dict[str, Any]:
-    """Render a DXF/DWG floor plan into labelled YOLO-seg tiles under out_dir/{images,labels}.
-
-    Returns a report: tiles written, instances per class, which blocks and layers matched which class, and the most
-    common blocks that matched nothing (unlabelled symbols are drawn but not labelled, which teaches the model that
-    they are background: extend the rules until the unmatched list holds no real elements).
-    """
-    cv2 = _need_cv2()
-    from PIL import Image, ImageDraw
-
+def _load_drawing(path: str, rules_path: Optional[str], px_per_m: float, units: Optional[float]) -> Dict[str, Any]:
+    """Read a DXF/DWG, classify every top-level entity by rules, and flatten it to sheet pixels at px_per_m."""
     from .core import file_kind
 
     kind = file_kind(path)
@@ -349,7 +339,7 @@ def label_drawing(path: str, out_dir: str, rules_path: Optional[str] = None, px_
             matched[cls][why] += 1
         elif block:
             unmatched_blocks[block] += 1
-        items.append((cls, lines, fills, text, why))
+        items.append((cls, lines, fills, text, why, block, e.dxf.get("handle"), layer))
 
     allpts = [v for it in items for group in it[1:4] for v in group]
     if not allpts:
@@ -365,11 +355,61 @@ def label_drawing(path: str, out_dir: str, rules_path: Optional[str] = None, px_
     def to_px(v: np.ndarray) -> np.ndarray:
         return np.stack([(v[:, 0] - ext[0]) * s + 1, (ext[3] - v[:, 1]) * s + 1], 1)
 
+    px_items = [dict(cls=cls, lines=[to_px(v) for v in lines], fills=[to_px(v) for v in fills],
+                     text=[to_px(v) for v in text], why=why, block=block, handle=handle, layer=layer)
+                for cls, lines, fills, text, why, block, handle, layer in items]
+    return dict(ds=ds, items=px_items, W=W, H=H, unit_m=unit_m, matched=matched, unmatched_blocks=unmatched_blocks)
+
+
+def _render(items: List[Dict[str, Any]], x0: int, y0: int, w: int, h: int, ss: int = 2) -> Tuple[np.ndarray, int]:
+    """Grey-ink raster of the sheet region (x0, y0, w, h), anti-aliased by supersampling. Returns (image, strokes)."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("L", (w * ss, h * ss), 255)
+    dr = ImageDraw.Draw(img)
+    drawn = 0
+    x1, y1 = x0 + w, y0 + h
+
+    def hits(arrs):
+        return [a for a in arrs if a[:, 0].max() >= x0 and a[:, 0].min() <= x1 and a[:, 1].max() >= y0
+                and a[:, 1].min() <= y1]
+
+    for it in items:
+        for a in hits(it["fills"]):
+            dr.polygon([tuple(p) for p in (a - (x0, y0)) * ss], fill=0)
+            drawn += 1
+        for a in hits(it["lines"]) + hits(it["text"]):
+            dr.line([tuple(p) for p in (a - (x0, y0)) * ss], fill=0, width=ss)
+            drawn += 1
+    if ss > 1:
+        img = img.resize((w, h), Image.LANCZOS)
+    return np.array(img), drawn
+
+
+
+
+def label_drawing(path: str, out_dir: str, rules_path: Optional[str] = None, px_per_m: float = PX_PER_M,
+                  tile_px: int = TILE_PX, units: Optional[float] = None, keep_empty: bool = False,
+                  supersample: int = 2) -> Dict[str, Any]:
+    """Render a DXF/DWG floor plan into labelled YOLO-seg tiles under out_dir/{images,labels}.
+
+    Returns a report: tiles written, instances per class, which blocks and layers matched which class, and the most
+    common blocks that matched nothing (unlabelled symbols are drawn but not labelled, which teaches the model that
+    they are background: extend the rules until the unmatched list holds no real elements).
+    """
+    cv2 = _need_cv2()
+    from PIL import Image, ImageDraw
+
+    d = _load_drawing(path, rules_path, px_per_m, units)
+    ds, W, H, unit_m = d["ds"], d["W"], d["H"], d["unit_m"]
+    matched, unmatched_blocks = d["matched"], d["unmatched_blocks"]
+    items = [(it["cls"], it["lines"], it["fills"], it["text"], it["why"]) for it in d["items"]]
+
     # instances in sheet pixels: (cls, [line arrays px], [fill arrays px])
     inst: List[Tuple[Optional[str], List[np.ndarray], List[np.ndarray], List[np.ndarray]]] = []
     loose: Dict[str, List[int]] = defaultdict(list)
     for cls, lines, fills, text, why in items:
-        rec = (cls, [to_px(v) for v in lines], [to_px(v) for v in fills], [to_px(v) for v in text])
+        rec = (cls, lines, fills, text)
         inst.append(rec)
         if cls and cls not in PIECES and cls not in SHAPES and why.startswith("layer"):
             loose[cls].append(len(inst) - 1)
@@ -681,4 +721,177 @@ def detect_image(path: str, model: str, px_per_m: Optional[float] = None, scale:
     ds.meta.update(source_kind="plan image", model=os.path.basename(model), image_px=[int(W / resize), int(H / resize)],
                    px_per_m=px_per_m, confidence_threshold=conf, detections=len(ds.records),
                    note="Detections from a vision model: counts and areas are estimates, check them against the plan.")
+    return ds
+
+
+# ---------------------------------------------------------------- read a CAD drawing: names where they speak, model where not
+
+
+def _box(it: Dict[str, Any]) -> Optional[np.ndarray]:
+    arrs = it["lines"] + it["fills"]
+    if not arrs:
+        return None
+    p = np.concatenate(arrs)
+    return np.array([p[:, 0].min(), p[:, 1].min(), p[:, 0].max(), p[:, 1].max()])
+
+
+def _iou_matrix(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    x0 = np.maximum(a[:, None, 0], b[None, :, 0]); y0 = np.maximum(a[:, None, 1], b[None, :, 1])
+    x1 = np.minimum(a[:, None, 2], b[None, :, 2]); y1 = np.minimum(a[:, None, 3], b[None, :, 3])
+    inter = np.clip(x1 - x0, 0, None) * np.clip(y1 - y0, 0, None)
+    area = lambda q: np.clip(q[:, 2] - q[:, 0], 1, None) * np.clip(q[:, 3] - q[:, 1], 1, None)
+    return inter / (area(a)[:, None] + area(b)[None, :] - inter + 1e-9)
+
+
+def vote_blocks(items: List[Dict[str, Any]], det_boxes: np.ndarray, det_scores: np.ndarray, det_classes: List[str],
+                min_iou: float = 0.3, min_agree: float = 0.6, min_seen: float = 0.3):
+    """Give every block insert the model's best overlapping detection, then decide per block DEFINITION.
+
+    All inserts of one block are the same symbol, so their votes pool: a block placed 40 times gets 40 votes and one
+    misread insert cannot flip it. A block's class is its name rule when the name says it (DOOR-900), else the model's
+    majority when the model saw at least min_seen of its inserts and min_agree of the vote weight agrees.
+    Returns (per-insert assignments, per-block table, set of detection indices used by inserts).
+    """
+    inserts = [(k, it, _box(it)) for k, it in enumerate(items) if it.get("block") and _box(it) is not None]
+    assign: Dict[int, Tuple[str, float]] = {}
+    used = set()
+    if inserts and len(det_boxes):
+        B = np.stack([b for _, _, b in inserts])
+        iou = _iou_matrix(B, det_boxes)
+        for r, (k, _it, _b) in enumerate(inserts):
+            j = int(np.argmax(iou[r] * det_scores))
+            if iou[r, j] >= min_iou:
+                assign[k] = (det_classes[j], float(det_scores[j]))
+                used.add(j)
+    per: Dict[str, Dict[str, Any]] = {}
+    for k, it, _b in inserts:
+        row = per.setdefault(it["block"], {"block": it["block"], "inserts": 0, "seen_by_model": 0,
+                                           "_votes": Counter(), "name_class": None, "layer": it["layer"]})
+        row["inserts"] += 1
+        if it["cls"] and it["why"].startswith("block"):
+            row["name_class"] = it["cls"]
+        elif it["cls"] and not row["name_class"]:
+            row["layer_class"] = it["cls"]
+        if k in assign:
+            row["seen_by_model"] += 1
+            row["_votes"][assign[k][0]] += assign[k][1]
+    table = []
+    for row in per.values():
+        votes = row.pop("_votes")
+        total = sum(votes.values())
+        model_cls, w = (votes.most_common(1)[0] if votes else (None, 0.0))
+        row["model_class"] = model_cls
+        row["model_agreement"] = round(w / total, 3) if total else None
+        confident = model_cls and row["seen_by_model"] / row["inserts"] >= min_seen and w / total >= min_agree
+        if row["name_class"]:
+            row["class"], row["class_source"] = row["name_class"], "block name"
+        elif confident:
+            row["class"], row["class_source"] = model_cls, "model vote"
+        elif row.get("layer_class"):
+            row["class"], row["class_source"] = row["layer_class"], "layer name"
+        else:
+            row["class"], row["class_source"] = None, "unresolved"
+        row["conflict"] = bool(row["name_class"] and confident and model_cls != row["name_class"])
+        table.append(row)
+    table.sort(key=lambda r: (-r["inserts"], str(r["block"])))
+    return assign, table, used
+
+
+def detect_drawing(path: str, model: str, conf: float = 0.25, imgsz: int = 1024, device: Optional[str] = None,
+                   tta: bool = False, rules_path: Optional[str] = None, units: Optional[float] = None) -> Dataset:
+    """A DXF/DWG read both ways: block and layer names where they say what an element is, the floor-plan model where
+    they do not (anonymous or project-specific block names), pooled per block definition. Walls, rooms and other
+    elements that are not blocks come from the model. Blocks whose name and model disagree are listed for review."""
+    _need_cv2()
+    try:
+        from ultralytics import YOLO
+    except ImportError as exc:
+        raise ImportError("detect needs Ultralytics (AGPL-3.0): pip install ultralytics") from exc
+
+    d = _load_drawing(path, rules_path, PX_PER_M, units)
+    ds = Dataset(kind="image")
+    ds.warnings = list(d["ds"].warnings)
+    W, H = d["W"], d["H"]
+    if W * H > 20000 * 20000:
+        raise ValueError(f"The drawing renders to {W} x {H} px at 50 px/m; check its units (--units).")
+    gray, _ = _render(d["items"], 0, 0, W, H, ss=2 if W * H <= 8000 * 8000 else 1)
+    net = YOLO(model)
+    names = net.names
+    kw = dict(imgsz=imgsz, conf=conf, verbose=False, retina_masks=True)
+    if device:
+        kw["device"] = device
+    boxes, scores, classes, polys = _detect_tiles(net, gray, kw, tta=tta)
+    keep: List[int] = []
+    if boxes:
+        Bx, S, C = np.array(boxes), np.array(scores), np.array(classes)
+        for c in set(classes):
+            idx = np.nonzero(C == c)[0]
+            keep += [int(idx[i]) for i in _nms(Bx[idx], S[idx], 0.5)]
+    det_boxes = np.array([boxes[i] for i in keep]).reshape(-1, 4)
+    det_scores = np.array([scores[i] for i in keep])
+    det_cls = [str(names[classes[i]]) for i in keep]
+    det_polys = [polys[i] for i in keep]
+    assign, table, used = vote_blocks(d["items"], det_boxes, det_scores, det_cls)
+    block_class = {r["block"]: (r["class"], r["class_source"]) for r in table}
+
+    m = 1.0 / PX_PER_M
+    n = 0
+    for k, it in enumerate(d["items"]):
+        if not it.get("block"):
+            continue
+        b = _box(it)
+        if b is None:
+            continue
+        cls, src = block_class.get(it["block"], (None, "unresolved"))
+        n += 1
+        ds.records.append({"id": it["handle"] or f"B{n}", "source": "block insert", "block": it["block"],
+                           "layer": it["layer"], "class": cls, "group": COARSE.get(cls) if cls else None,
+                           "class_source": src, "model_class": assign.get(k, (None, None))[0],
+                           "confidence": round(assign[k][1], 3) if k in assign else None,
+                           "x_m": round(float(b[0]) * m, 3), "y_m": round(float(b[1]) * m, 3),
+                           "width_m": round(float(b[2] - b[0]) * m, 3), "height_m": round(float(b[3] - b[1]) * m, 3)})
+    for j in range(len(det_boxes)):
+        if j in used:
+            continue
+        cls = det_cls[j]
+        x0, y0, x1, y1 = (float(v) for v in det_boxes[j])
+        p = det_polys[j]
+        import cv2
+
+        area = float(abs(cv2.contourArea(p.astype(np.float32)))) if p is not None and len(p) >= 3 else (x1 - x0) * (y1 - y0)
+        rec = {"id": f"M{j + 1}", "source": "model", "block": None, "layer": None, "class": cls,
+               "group": COARSE.get(cls, cls), "class_source": "model", "model_class": cls,
+               "confidence": round(float(det_scores[j]), 3), "x_m": round(x0 * m, 3), "y_m": round(y0 * m, 3),
+               "width_m": round((x1 - x0) * m, 3), "height_m": round((y1 - y0) * m, 3), "area_m2": round(area * m * m, 3)}
+        if cls in PIECES and p is not None and len(p) >= 3:
+            rec["length_m_approx"] = round(float(cv2.arcLength(p.astype(np.float32), True)) * m / 2, 2)
+        ds.records.append(rec)
+
+    counts: Dict[str, Dict[str, Any]] = {}
+    for r in ds.records:
+        if not r["class"]:
+            continue
+        row = counts.setdefault(r["class"], {"class": r["class"], "group": r["group"], "count": 0, "from_block_names": 0,
+                                             "from_model_votes": 0, "from_model_only": 0, "length_m_approx": 0.0})
+        row["count"] += 1
+        key = {"block name": "from_block_names", "layer name": "from_block_names", "model vote": "from_model_votes",
+               "model": "from_model_only"}.get(r["class_source"])
+        if key:
+            row[key] += 1
+        row["length_m_approx"] += r.get("length_m_approx") or 0.0
+    for row in counts.values():
+        row["length_m_approx"] = round(row["length_m_approx"], 2) or None
+    ds.tables["element_counts"] = sorted(counts.values(), key=lambda r: (str(r["group"]), -r["count"]))
+    ds.tables["block_classes"] = table
+    conflicts = [r for r in table if r["conflict"]]
+    if conflicts:
+        ds.tables["name_model_conflicts"] = conflicts
+        ds.warn(f"{len(conflicts)} block(s) are named as one element but look like another to the model; "
+                "see name_model_conflicts.")
+    unresolved = sum(r["inserts"] for r in table if r["class"] is None)
+    ds.meta.update(source_kind="CAD drawing (names + model)", model=os.path.basename(model), sheet_px=[W, H],
+                   px_per_m=PX_PER_M, unit_in_metres=d["unit_m"], detections=len(det_boxes),
+                   blocks=len(table), block_inserts=sum(r["inserts"] for r in table),
+                   block_inserts_unresolved=unresolved, confidence_threshold=conf,
+                   note="Block classes from names are exact; model votes and model-only elements are estimates.")
     return ds

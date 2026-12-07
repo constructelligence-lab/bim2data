@@ -286,8 +286,14 @@ def cmd_detect(a) -> int:
     from .plans import detect_image
 
     started = time.time()
-    ds = detect_image(a.path, a.model, px_per_m=a.px_per_m, scale=a.scale, dpi=a.dpi, conf=a.conf, page=a.page,
-                      imgsz=a.imgsz, device=a.device, tta=a.tta)
+    if a.path.lower().endswith((".dxf", ".dwg")):
+        from .plans import detect_drawing
+
+        ds = detect_drawing(a.path, a.model, conf=a.conf, imgsz=a.imgsz, device=a.device, tta=a.tta,
+                            rules_path=a.rules, units=a.units)
+    else:
+        ds = detect_image(a.path, a.model, px_per_m=a.px_per_m, scale=a.scale, dpi=a.dpi, conf=a.conf, page=a.page,
+                          imgsz=a.imgsz, device=a.device, tta=a.tta)
     out = a.out or a.path + ".bim2data"
     if os.path.exists(out) and os.listdir(out) and not a.force:
         print(f"{out} already exists; pass --force to overwrite it.", file=sys.stderr)
@@ -301,7 +307,9 @@ def cmd_detect(a) -> int:
     print(f"✓ {a.path} → {out}  ({len(ds.records)} detections, {m['seconds']}s)")
     for r in ds.tables["element_counts"]:
         extra = f", {r['length_m_approx']} m long" if r.get("length_m_approx") else ""
-        print(f"  {r['class']:20} {r['count']:5}  (mean confidence {r['mean_confidence']:.2f}{extra})")
+        how = (f"mean confidence {r['mean_confidence']:.2f}" if "mean_confidence" in r else
+               f"{r['from_block_names']} by name, {r['from_model_votes']} by model vote, {r['from_model_only']} model only")
+        print(f"  {r['class']:20} {r['count']:5}  ({how}{extra})")
     for w in m["warnings"]:
         print(f"  ! {w}")
     return 0
@@ -432,7 +440,7 @@ def main(argv=None) -> int:
     lb.add_argument("--json", action="store_true")
     lb.set_defaults(fn=cmd_label)
 
-    dt = sub.add_parser("detect", help="read a plan image (PNG/JPG/PDF) with a floor-plan model into tables")
+    dt = sub.add_parser("detect", help="read a plan image (PNG/JPG/PDF) or a DXF/DWG with a floor-plan model into tables")
     dt.add_argument("path")
     dt.add_argument("--model", required=True, help="YOLO-seg weights (.pt or .onnx) trained on the floor-plan classes")
     dt.add_argument("--scale", type=float, help="drawing scale denominator, e.g. 100 for 1:100 (needs a dpi)")
@@ -443,6 +451,8 @@ def main(argv=None) -> int:
     dt.add_argument("--imgsz", type=int, default=1024)
     dt.add_argument("--device", help="e.g. cpu, mps, 0")
     dt.add_argument("--tta", action="store_true", help="also read each tile mirrored and merge (slower, steadier)")
+    dt.add_argument("--rules", help="DXF/DWG: extra block/layer naming rules (JSON, as for label)")
+    dt.add_argument("--units", type=float, help="DXF/DWG: metres per drawing unit, when the drawing does not say")
     dt.add_argument("--to", default="xlsx,csv,html,jsonl", help="comma list of xlsx,csv,jsonl,sqlite,html,parquet")
     dt.add_argument("-o", "--out", help="output folder (default: <file>.bim2data)")
     dt.add_argument("--force", action="store_true")

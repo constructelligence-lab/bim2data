@@ -517,3 +517,42 @@ def test_label_room_outline_keeps_its_shape(tmp_path):
     p = np.array(line.split()[1:], float).reshape(-1, 2) * 1000
     area = 0.5 * abs(np.dot(p[:, 0], np.roll(p[:, 1], 1)) - np.dot(p[:, 1], np.roll(p[:, 0], 1)))
     assert abs(area / 50 ** 2 - 33.0) < 1.0     # 8x3 + 3x3 = 33 m2, not the 48 m2 hull
+
+
+def _ins(block, x, cls=None, why="", layer="0"):
+    import numpy as np
+    sq = np.array([[x, 0], [x + 40, 0], [x + 40, 40], [x, 40], [x, 0]], float)
+    return {"block": block, "cls": cls, "why": why, "layer": layer, "lines": [sq], "fills": [], "text": [], "handle": None}
+
+
+def test_vote_blocks_pools_inserts_and_flags_conflicts():
+    import numpy as np
+
+    from bim2data.plans import vote_blocks
+
+    items = ([_ins("X17", 100 * i) for i in range(5)]                                  # anonymous name: model decides
+             + [_ins("DOOR-900", 1000 + 100 * i, "door_single", "block DOOR-900") for i in range(3)]  # name decides
+             + [_ins("Z9", 2000)])                                                       # never seen by the model
+    boxes, scores, cls = [], [], []
+    for i in range(5):            # X17: four toilets and one misread sink
+        boxes.append([100 * i, 0, 100 * i + 40, 40]); scores.append(0.8); cls.append("toilet" if i else "sink")
+    for i in range(3):            # DOOR-900 looks like a window to the model: a conflict to review
+        boxes.append([1000 + 100 * i, 0, 1000 + 100 * i + 40, 40]); scores.append(0.9); cls.append("window")
+    _assign, table, used = vote_blocks(items, np.array(boxes, float), np.array(scores), cls)
+    by = {r["block"]: r for r in table}
+    assert by["X17"]["class"] == "toilet" and by["X17"]["class_source"] == "model vote"
+    assert by["X17"]["model_agreement"] == 0.8
+    assert by["DOOR-900"]["class"] == "door_single" and by["DOOR-900"]["conflict"] is True
+    assert by["Z9"]["class"] is None and by["Z9"]["class_source"] == "unresolved"
+    assert used == set(range(8))
+
+
+def test_vote_blocks_needs_agreement():
+    import numpy as np
+
+    from bim2data.plans import vote_blocks
+
+    items = [_ins("Q", 100 * i) for i in range(4)]
+    boxes = [[100 * i, 0, 100 * i + 40, 40] for i in range(4)]
+    _a, table, _u = vote_blocks(items, np.array(boxes, float), np.full(4, 0.7), ["sink", "toilet", "sink", "toilet"])
+    assert table[0]["class"] is None    # a 50/50 split is not a decision
