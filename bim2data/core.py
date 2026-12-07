@@ -123,6 +123,13 @@ def convert(path: str, out_dir: Optional[str] = None, formats: Iterable[str] = D
     started = time.time()
     ds = read(path, geometry=geometry, svg="svg" in formats, qc=qc,
               paperspace=paperspace, threads=threads, rules=rules, prices=prices, currency=currency, ids=ids)
+    files, manifest = write_outputs(ds, path, out_dir, formats, started)
+    return ConversionResult(source=path, out_dir=out_dir, files=files, manifest=manifest, dataset=ds)
+
+
+def write_outputs(ds: Dataset, path: str, out_dir: str, formats: Iterable[str], started: float):
+    """Write a Dataset read from `path` into out_dir in the given formats; returns (files, manifest)."""
+    formats = list(formats)
     stem = os.path.splitext(os.path.basename(path))[0]
     os.makedirs(out_dir, exist_ok=True)
 
@@ -184,7 +191,7 @@ def convert(path: str, out_dir: Optional[str] = None, formats: Iterable[str] = D
     with open(mp, "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2, default=str)
     files.append(mp)
-    return ConversionResult(source=path, out_dir=out_dir, files=files, manifest=manifest, dataset=ds)
+    return files, manifest
 
 
 def find_inputs(paths: Iterable[str], recursive: bool = True) -> List[str]:

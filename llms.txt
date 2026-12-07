@@ -8,3 +8,4 @@
 - [examples/](examples): sample IFC, DXF, rules, IDS and price book
 
 Key commands: `bim2data convert|info|qc|ids|estimate|diff|doctor|mcp`
+- `bim2data label` turns DXF/DWG floor plans into YOLO-seg training tiles; `bim2data detect` reads a plan image with a floor-plan model into tables.

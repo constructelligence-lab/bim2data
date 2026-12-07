@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `label`: DXF/DWG floor plans to labelled training tiles for instance segmentation (YOLO-seg), classes from block
+  and layer names (US, UK and Chinese naming), FloorPlanCAD scale and class list, coverage report of unmatched blocks.
+- `detect`: read a plan image (PNG, JPG, PDF page) with a floor-plan segmentation model into `detections` and
+  `element_counts` tables, in every tabular output format. Optional extras: `plans` (OpenCV); Ultralytics is
+  installed by the user.
+
 ## 0.1.0 (unreleased)
 
 First version.

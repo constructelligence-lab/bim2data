@@ -62,6 +62,7 @@ MIT licence. Runs offline on Windows, macOS and Linux. Reads IFC2x3, IFC4 and IF
 - [In CI: GitHub Action and Docker](#in-ci-github-action-and-docker)
 - [Query with SQL](#query-with-sql)
 - [Use it from Claude, Cursor or any MCP client](#use-it-from-claude-cursor-or-any-mcp-client)
+- [Floor plans as pictures: label and detect](#floor-plans-as-pictures-label-and-detect)
 - [Python API](#python-api)
 - [Revit and DWG](#revit-and-dwg)
 - [How it compares](#how-it-compares)
@@ -392,6 +393,35 @@ The second snippet goes in the MCP settings of Claude Desktop, Cursor or VS Code
 | `convert_file` | "Give me the Excel for this" (the only tool that writes files) |
 
 [AGENTS.md](https://github.com/constructelligence-lab/bim2data/blob/main/AGENTS.md) has instructions for AI agents and coding assistants using bim2data.
+
+## Floor plans as pictures: label and detect
+
+Everything above reads a drawing's own vector data. Two commands connect that to computer vision, for plans that only
+exist as pictures (PDF exports, scans, screenshots):
+
+```bash
+pip install "bim2data[plans]"                    # adds OpenCV
+
+# A DXF/DWG labels itself: block and layer names say what each element is.
+bim2data label drawings/ -o cad-dataset/         # 20 m x 20 m tiles at 50 px/m, YOLO-seg polygons
+
+# Read a plan image back into tables with a trained floor-plan model (you install Ultralytics, AGPL-3.0)
+pip install ultralytics
+bim2data detect plan.pdf --model floorplans.pt --scale 100 --dpi 150   # 1:100 sheet rendered at 150 dpi
+```
+
+**label** renders each drawing to grey-ink tiles and writes one polygon per element: doors, windows, stairs,
+lifts, sanitary fixtures, appliances and furniture from block names (DOOR-900, WC-01, 蹲便器 ...), walls, curtain
+walls and railings from layer names (A-WALL, A-GLAZ-CURT ...). The class list, scale and mask rules match the
+FloorPlanCAD tiles that the floor-plan model is trained on, so your drawings can be added to its training set. Walls
+become one polygon per connected piece, and a wall ring around a room stays a ring. Blocks that match no rule are
+drawn but not labelled; each run lists the most common ones, so you can add rules (`--rules rules.json`,
+`{"block": [["^MYDOOR", "door_double"]], "layer": [...]}`) until only real background is left.
+
+**detect** tiles the image with overlap, runs the model, merges duplicates, and writes `detections` (one row per
+element: class, group, confidence, box, area, polygon) and `element_counts` to Excel, CSV, SQLite, JSONL or HTML.
+With a scale, areas are in m² and walls get an approximate length. These are model estimates: check them against
+the plan.
 
 ## Python API
 

@@ -36,7 +36,7 @@ class Dataset:
     meta:    source, schema, units, counts.
     """
 
-    kind: str  # "ifc" | "dxf"
+    kind: str  # "ifc" | "dxf" | "image" (a plan image read by a vision model)
     records: List[Dict[str, Any]] = field(default_factory=list)
     tables: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
     meta: Dict[str, Any] = field(default_factory=dict)
@@ -44,6 +44,11 @@ class Dataset:
     meshes: List[Mesh] = field(default_factory=list)
     materials: List[Material] = field(default_factory=list)
     svg: Optional[str] = None
+
+    @property
+    def main_table(self) -> str:
+        """Name of the records table in tabular outputs."""
+        return {"ifc": "elements", "image": "detections"}.get(self.kind, "entities")
 
     def warn(self, message: str) -> None:
         if message not in self.warnings:

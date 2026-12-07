@@ -405,3 +405,89 @@ def test_default_formats_need_no_optional_dependency():
     from bim2data.cli import _formats
 
     assert "parquet" not in _formats("default") and "parquet" in _formats("all")
+
+
+# ---------------------------------------------------------------- floor plans as pictures (bim2data.plans)
+
+def test_plan_rules_classify_blocks_before_layers():
+    from bim2data.plans import classify, load_rules
+
+    rules = load_rules(None)
+    assert classify("DOOR-900", "A-DOOR", rules)[0] == "door_single"
+    assert classify("Door - Double 1800", "0", rules)[0] == "door_double"
+    assert classify("WC-01", "P-FIXT", rules)[0] == "toilet"
+    assert classify("蹲便器", "0", rules)[0] == "squat_toilet"
+    assert classify("Bathroom label", "A-ANNO", rules)[0] is None   # "bathroom" is not a bathtub
+    assert classify(None, "A-WALL", rules)[0] == "wall"
+    assert classify(None, "A-GLAZ-CURT", rules)[0] == "curtain_wall"
+    assert classify("TITLEBLOCK", "0", rules)[0] is None
+
+
+def test_plan_user_rules_rejects_unknown_class(tmp_path):
+    from bim2data.plans import load_rules
+
+    p = tmp_path / "rules.json"
+    p.write_text(json.dumps({"block": [["^KITCH", "kitchen"]]}))
+    with pytest.raises(ValueError, match="kitchen"):
+        load_rules(str(p))
+    p.write_text(json.dumps({"block": [["^MYDOOR", "door_double"]]}))
+    from bim2data.plans import classify
+
+    assert classify("MYDOOR-A", "0", load_rules(str(p)))[0] == "door_double"
+
+
+def test_wall_ring_keeps_the_room_empty():
+    """A closed wall around a room is a ring: filling its label must not paint the room as wall."""
+    cv2 = pytest.importorskip("cv2")
+    import numpy as np
+
+    from bim2data.plans import piece_polygons
+
+    m = np.zeros((200, 200), np.uint8)
+    cv2.rectangle(m, (20, 20), (180, 180), 1, 1)
+    cv2.rectangle(m, (28, 28), (172, 172), 1, 1)   # double-line wall, 8 px thick
+    polys = piece_polygons(m)
+    assert len(polys) == 1
+    filled = np.zeros_like(m)
+    cv2.fillPoly(filled, [polys[0].astype(np.int32)], 1)
+    assert filled[100, 100] == 0           # room interior stays empty
+    assert filled[24, 100] == 1            # wall body is labelled
+    assert 0.1 < filled.mean() < 0.25      # a ring, not a solid square
+
+
+def test_label_drawing_writes_yolo_tiles(samples, tmp_path):
+    pytest.importorskip("cv2")
+    from bim2data.plans import CLASSES, label_drawing
+
+    r = label_drawing(str(samples / "plan.dxf"), str(tmp_path / "ds"))
+    assert r["tiles"] == 1 and r["unit_in_metres"] == 0.001
+    assert r["instances"]["door_single"] == 4      # DOOR-900 inserts on A-DOOR
+    assert r["instances"]["wall"] >= 1
+    assert r["block_coverage"] == 1.0
+    lines = (tmp_path / "ds" / "labels").glob("*.txt").__next__().read_text().splitlines()
+    for ln in lines:
+        v = ln.split()
+        assert 0 <= int(v[0]) < len(CLASSES) and len(v) >= 7 and len(v) % 2 == 1
+        assert all(0.0 <= float(x) <= 1.0 for x in v[1:])
+    assert "names:" in (tmp_path / "ds" / "dataset.yaml").read_text()
+    img = next((tmp_path / "ds" / "images").glob("*.png"))
+    from PIL import Image
+
+    assert Image.open(img).size == (1000, 1000)
+
+
+def test_label_cli_refuses_ifc_and_reports(samples, tmp_path, capsys):
+    pytest.importorskip("cv2")
+    from bim2data.cli import main
+
+    assert main(["label", str(samples / "house.ifc"), "-o", str(tmp_path / "x")]) == 2
+    assert main(["label", str(samples / "plan.dxf"), "-o", str(tmp_path / "y")]) == 0
+    assert "door_single 4" in capsys.readouterr().out
+
+
+def test_image_dataset_writes_detections_table(tmp_path):
+    ds = Dataset(kind="image", records=[{"id": "E1", "class": "door_single", "group": "door", "confidence": 0.9}],
+                 tables={"element_counts": [{"class": "door_single", "count": 1}]}, meta={"detections": 1})
+    assert ds.main_table == "detections"
+    files = W.write_csv(ds, str(tmp_path), "plan")
+    assert any(f.endswith("plan.detections.csv") for f in files)

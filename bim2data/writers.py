@@ -94,7 +94,7 @@ def write_csv_rows(rows: List[Dict[str, Any]], path: str) -> None:
 
 def write_csv(ds: Dataset, out_dir: str, stem: str) -> List[str]:
     written = []
-    main = "elements" if ds.kind == "ifc" else "entities"
+    main = ds.main_table
     p = os.path.join(out_dir, f"{stem}.{main}.csv")
     write_csv_rows([flatten(r) for r in ds.records], p)
     written.append(p)
@@ -187,7 +187,7 @@ def write_xlsx(ds: Dataset, path: str, manifest: Dict[str, Any]) -> None:
         if rows:
             _sheet(wb, titles.get(name, name.replace("_", " ").title()), rows, ds)
 
-    main = "Elements" if ds.kind == "ifc" else "Entities"
+    main = ds.main_table.title()
     _sheet(wb, main, [flatten(r) for r in ds.records], ds)
     props = list(long_properties(ds))
     if props:
@@ -202,7 +202,7 @@ def write_sqlite(ds: Dataset, path: str, manifest: Dict[str, Any]) -> None:
         os.remove(path)
     con = sqlite3.connect(path)
     try:
-        main = "elements" if ds.kind == "ifc" else "entities"
+        main = ds.main_table
         rows = [flatten(r) for r in ds.records]
         core = [c for c in _columns(rows) if "." not in c and ":" not in c]
         _table(con, main, [{**{c: row.get(c) for c in core}, "record_json": json.dumps(r, ensure_ascii=False, default=str)}
@@ -358,7 +358,7 @@ def write_parquet(ds: Dataset, out_dir: str, stem: str) -> List[str]:
         import pyarrow.parquet as pq
     except ImportError:
         raise RuntimeError("Parquet output needs pyarrow: pip install 'bim2data[parquet]'")
-    main = "elements" if ds.kind == "ifc" else "entities"
+    main = ds.main_table
     tables = {main: [flatten(r) for r in ds.records], "properties": list(long_properties(ds))}
     tables.update({k: v for k, v in ds.tables.items() if v})
     written = []

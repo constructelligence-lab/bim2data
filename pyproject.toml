@@ -39,6 +39,7 @@ dependencies = [
 yaml = ["pyyaml"]
 ids = ["ifctester"]
 parquet = ["pyarrow"]
+plans = ["opencv-python-headless"]
 all = ["pyyaml", "ifctester", "pyarrow"]
 test = ["pytest", "pyyaml", "ifctester", "pyarrow"]
 

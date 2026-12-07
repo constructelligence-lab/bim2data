@@ -1,4 +1,4 @@
-"""Command line: bim2data convert | info | qc | diff | doctor | mcp."""
+"""Command line: bim2data convert | info | qc | takeoff | ids | estimate | diff | label | detect | doctor | mcp."""
 
 from __future__ import annotations
 
@@ -241,6 +241,72 @@ def cmd_diff(a) -> int:
     return 0
 
 
+def cmd_label(a) -> int:
+    from .plans import label_drawing
+
+    from .core import find_inputs
+
+    inputs = [p for p in find_inputs(a.paths, recursive=not a.no_recursive) if not p.lower().endswith((".ifc", ".ifczip"))]
+    if not inputs:
+        print("No DXF or DWG drawings found.", file=sys.stderr)
+        return 2
+    if os.path.exists(a.out) and os.listdir(a.out) and not a.force:
+        print(f"{a.out} already exists; pass --force to add to it.", file=sys.stderr)
+        return 2
+    reports, failures = [], 0
+    for p in inputs:
+        try:
+            r = label_drawing(p, a.out, rules_path=a.rules, px_per_m=a.px_per_m, units=a.units,
+                              keep_empty=a.keep_empty)
+        except (ValueError, RuntimeError, OSError, ImportError) as exc:
+            failures += 1
+            reports.append({"source": p, "error": str(exc)})
+            if not a.json:
+                print(f"✗ {p}\n  {exc}", file=sys.stderr)
+            continue
+        reports.append(r)
+        if not a.json:
+            inst = ", ".join(f"{k} {v}" for k, v in r["instances"].items()) or "nothing labelled"
+            cov = f", {100 * r['block_coverage']:.0f}% of block inserts labelled" if r["block_coverage"] is not None else ""
+            print(f"✓ {p} → {r['tiles']} tiles{cov}\n  {inst}")
+            if r["unmatched_blocks"]:
+                top = ", ".join(f"{k} ({v})" for k, v in list(r["unmatched_blocks"].items())[:8])
+                print(f"  unlabelled blocks: {top}  (add rules with --rules if any are real elements)")
+            for w in r["warnings"]:
+                print(f"  ! {w}")
+    if a.json:
+        print(json.dumps(reports, indent=2, ensure_ascii=False))
+    return 1 if failures else 0
+
+
+def cmd_detect(a) -> int:
+    import time
+
+    from .core import write_outputs
+    from .plans import detect_image
+
+    started = time.time()
+    ds = detect_image(a.path, a.model, px_per_m=a.px_per_m, scale=a.scale, dpi=a.dpi, conf=a.conf, page=a.page,
+                      imgsz=a.imgsz, device=a.device)
+    out = a.out or a.path + ".bim2data"
+    if os.path.exists(out) and os.listdir(out) and not a.force:
+        print(f"{out} already exists; pass --force to overwrite it.", file=sys.stderr)
+        return 2
+    formats = [f for f in _formats(a.to) if f in ("xlsx", "csv", "jsonl", "sqlite", "html", "parquet")]
+    files, m = write_outputs(ds, a.path, out, formats, started)
+    if a.json:
+        print(json.dumps({"out_dir": out, "files": m["files"], "element_counts": ds.tables["element_counts"],
+                          "warnings": m["warnings"]}, indent=2))
+        return 0
+    print(f"✓ {a.path} → {out}  ({len(ds.records)} detections, {m['seconds']}s)")
+    for r in ds.tables["element_counts"]:
+        extra = f", {r['length_m_approx']} m long" if r.get("length_m_approx") else ""
+        print(f"  {r['class']:20} {r['count']:5}  (mean confidence {r['mean_confidence']:.2f}{extra})")
+    for w in m["warnings"]:
+        print(f"  ! {w}")
+    return 0
+
+
 def cmd_doctor(a) -> int:
     from .dxf import dwg_converters
 
@@ -353,6 +419,34 @@ def main(argv=None) -> int:
     d.add_argument("--move-tolerance", type=float, default=0.001, help="metres (IFC) or drawing units (DXF)")
     d.add_argument("--json", action="store_true")
     d.set_defaults(fn=cmd_diff)
+
+    lb = sub.add_parser("label", help="DXF/DWG floor plans to labelled training images for a vision model (YOLO-seg)")
+    lb.add_argument("paths", nargs="+", help="drawings or folders")
+    lb.add_argument("-o", "--out", required=True, help="dataset folder (images/, labels/, dataset.yaml)")
+    lb.add_argument("--rules", help="JSON {\"block\": [[regex, class]], \"layer\": [...]} tried before the defaults")
+    lb.add_argument("--px-per-m", type=float, default=50.0, help="render scale (default 50, the FloorPlanCAD scale)")
+    lb.add_argument("--units", type=float, help="metres per drawing unit, when the drawing does not say")
+    lb.add_argument("--keep-empty", action="store_true", help="also write tiles with nothing labelled")
+    lb.add_argument("--no-recursive", action="store_true")
+    lb.add_argument("--force", action="store_true", help="write into an existing folder")
+    lb.add_argument("--json", action="store_true")
+    lb.set_defaults(fn=cmd_label)
+
+    dt = sub.add_parser("detect", help="read a plan image (PNG/JPG/PDF) with a floor-plan model into tables")
+    dt.add_argument("path")
+    dt.add_argument("--model", required=True, help="YOLO-seg weights (.pt or .onnx) trained on the floor-plan classes")
+    dt.add_argument("--scale", type=float, help="drawing scale denominator, e.g. 100 for 1:100 (needs a dpi)")
+    dt.add_argument("--dpi", type=float, help="image dpi, if the file does not record it")
+    dt.add_argument("--px-per-m", type=float, help="pixels per metre, instead of --scale and --dpi")
+    dt.add_argument("--conf", type=float, default=0.25)
+    dt.add_argument("--page", type=int, default=0, help="PDF page (0-based)")
+    dt.add_argument("--imgsz", type=int, default=1024)
+    dt.add_argument("--device", help="e.g. cpu, mps, 0")
+    dt.add_argument("--to", default="xlsx,csv,html,jsonl", help="comma list of xlsx,csv,jsonl,sqlite,html,parquet")
+    dt.add_argument("-o", "--out", help="output folder (default: <file>.bim2data)")
+    dt.add_argument("--force", action="store_true")
+    dt.add_argument("--json", action="store_true")
+    dt.set_defaults(fn=cmd_detect)
 
     sub.add_parser("doctor", help="show installed readers and DWG converters").set_defaults(fn=cmd_doctor)
     sub.add_parser("mcp", help="run the MCP server over stdio").set_defaults(fn=cmd_mcp)

@@ -87,7 +87,7 @@ def _bars(rows: List[Dict[str, Any]], label: str, value: str, top: int = 12) -> 
 
 def build_report(ds: Dataset, manifest: Dict[str, Any]) -> str:
     m = {**manifest, **ds.meta}
-    cards = [("Elements" if ds.kind == "ifc" else "Entities", m.get("element_count", m.get("entity_count")))]
+    cards = [(ds.main_table.title(), m.get("element_count", m.get("entity_count", m.get("detections"))))]
     if ds.kind == "ifc":
         cards += [("Storeys", m.get("storey_count")), ("IFC schema", m.get("schema"))]
     if m.get("qc_records_total"):
