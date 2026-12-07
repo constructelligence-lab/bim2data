@@ -491,3 +491,29 @@ def test_image_dataset_writes_detections_table(tmp_path):
     assert ds.main_table == "detections"
     files = W.write_csv(ds, str(tmp_path), "plan")
     assert any(f.endswith("plan.detections.csv") for f in files)
+
+
+def test_label_room_outline_keeps_its_shape(tmp_path):
+    """A closed outline on a room/area layer becomes one room polygon, concave as drawn (not a hull)."""
+    pytest.importorskip("cv2")
+    import ezdxf
+    import numpy as np
+
+    from bim2data.plans import CLASSES, label_drawing
+
+    doc = ezdxf.new()
+    doc.header["$INSUNITS"] = 6  # metres
+    msp = doc.modelspace()
+    l_shape = [(0, 0), (8, 0), (8, 3), (3, 3), (3, 6), (0, 6)]
+    msp.add_lwpolyline(l_shape, close=True, dxfattribs={"layer": "A-AREA"})
+    msp.add_lwpolyline([(-0.2, -0.2), (8.2, -0.2), (8.2, 6.2), (-0.2, 6.2)], close=True, dxfattribs={"layer": "A-WALL"})
+    path = tmp_path / "room.dxf"
+    doc.saveas(path)
+    r = label_drawing(str(path), str(tmp_path / "ds"))
+    assert r["instances"].get("room") == 1
+    room_id = CLASSES.index("room")
+    line = [ln for ln in next((tmp_path / "ds" / "labels").glob("*.txt")).read_text().splitlines()
+            if ln.split()[0] == str(room_id)][0]
+    p = np.array(line.split()[1:], float).reshape(-1, 2) * 1000
+    area = 0.5 * abs(np.dot(p[:, 0], np.roll(p[:, 1], 1)) - np.dot(p[:, 1], np.roll(p[:, 0], 1)))
+    assert abs(area / 50 ** 2 - 33.0) < 1.0     # 8x3 + 3x3 = 33 m2, not the 48 m2 hull

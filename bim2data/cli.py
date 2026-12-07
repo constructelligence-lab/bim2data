@@ -287,7 +287,7 @@ def cmd_detect(a) -> int:
 
     started = time.time()
     ds = detect_image(a.path, a.model, px_per_m=a.px_per_m, scale=a.scale, dpi=a.dpi, conf=a.conf, page=a.page,
-                      imgsz=a.imgsz, device=a.device)
+                      imgsz=a.imgsz, device=a.device, tta=a.tta)
     out = a.out or a.path + ".bim2data"
     if os.path.exists(out) and os.listdir(out) and not a.force:
         print(f"{out} already exists; pass --force to overwrite it.", file=sys.stderr)
@@ -442,6 +442,7 @@ def main(argv=None) -> int:
     dt.add_argument("--page", type=int, default=0, help="PDF page (0-based)")
     dt.add_argument("--imgsz", type=int, default=1024)
     dt.add_argument("--device", help="e.g. cpu, mps, 0")
+    dt.add_argument("--tta", action="store_true", help="also read each tile mirrored and merge (slower, steadier)")
     dt.add_argument("--to", default="xlsx,csv,html,jsonl", help="comma list of xlsx,csv,jsonl,sqlite,html,parquet")
     dt.add_argument("-o", "--out", help="output folder (default: <file>.bim2data)")
     dt.add_argument("--force", action="store_true")

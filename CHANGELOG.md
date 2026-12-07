@@ -6,7 +6,8 @@
   and layer names (US, UK and Chinese naming), FloorPlanCAD scale and class list, coverage report of unmatched blocks.
 - `detect`: read a plan image (PNG, JPG, PDF page) with a floor-plan segmentation model into `detections` and
   `element_counts` tables, in every tabular output format. Optional extras: `plans` (OpenCV); Ultralytics is
-  installed by the user.
+  installed by the user. Without a scale, detect estimates one from the doors it finds; `--tta` adds a mirrored
+  pass. `label` turns closed outlines on room/area layers into `room` polygons.
 
 ## 0.1.0 (unreleased)
 

@@ -31,7 +31,7 @@ CLASSES = [
     "wall", "curtain_wall", "railing", "window", "opening_symbol", "door_single", "door_double", "door_folding",
     "stair", "elevator", "escalator", "parking_space", "row_seats", "toilet", "squat_toilet", "urinal", "sink",
     "shower", "bathtub", "gas_stove", "refrigerator", "washing_machine", "air_conditioner", "bed", "sofa", "chair",
-    "table", "tv_cabinet", "wardrobe", "cabinet",
+    "table", "tv_cabinet", "wardrobe", "cabinet", "room",
 ]
 COARSE = {
     "wall": "wall", "curtain_wall": "wall", "railing": "railing", "window": "window", "opening_symbol": "opening",
@@ -41,7 +41,10 @@ COARSE = {
     **{c: "appliance" for c in ("gas_stove", "refrigerator", "washing_machine", "air_conditioner")},
     **{c: "furniture" for c in ("bed", "sofa", "chair", "table", "tv_cabinet", "wardrobe", "cabinet", "row_seats")},
 }
+COARSE["room"] = "room"
 PIECES = {"wall", "curtain_wall", "railing"}  # long, bent: one instance per connected piece, not one hull
+SHAPES = {"room"}   # each closed outline is its own polygon, concave as drawn (no hull)
+DOOR_M = 0.85       # door leaf + frame, for estimating a plan's scale from its doors
 
 PX_PER_M = 50.0     # FloorPlanCAD scale: a 1000 px tile is 20 m
 TILE_PX = 1000
@@ -87,6 +90,7 @@ DEFAULT_RULES: Dict[str, List[Tuple[str, str]]] = {
         (r"door|门", "door_single"),
         (r"strs|stair|楼梯", "stair"),
         (r"evtr|elev|lift|电梯", "elevator"),
+        (r"area|room|space|zone|房间|面积", "room"),
     ],
 }
 
@@ -367,7 +371,7 @@ def label_drawing(path: str, out_dir: str, rules_path: Optional[str] = None, px_
     for cls, lines, fills, text, why in items:
         rec = (cls, [to_px(v) for v in lines], [to_px(v) for v in fills], [to_px(v) for v in text])
         inst.append(rec)
-        if cls and cls not in PIECES and why.startswith("layer"):
+        if cls and cls not in PIECES and cls not in SHAPES and why.startswith("layer"):
             loose[cls].append(len(inst) - 1)
     # loose entities on a door/window/stair layer: one instance per touching cluster
     groups: List[Tuple[str, List[int]]] = []
@@ -380,7 +384,14 @@ def label_drawing(path: str, out_dir: str, rules_path: Optional[str] = None, px_
         for g in _cluster(boxes, gap=2.0):
             groups.append((cls, [idx[k] for k in g]))
             grouped.update(idx[k] for k in g)
-    things = [(c, [i]) for i, (c, *_rest) in enumerate(inst) if c and c not in PIECES and i not in grouped] + groups
+    things = [(c, [i]) for i, (c, *_rest) in enumerate(inst)
+              if c and c not in PIECES and c not in SHAPES and i not in grouped] + groups
+    shapes = []  # (cls, closed outline in sheet px)
+    for c, lines, fills, _t in inst:
+        if c in SHAPES:
+            for a in lines + fills:
+                if len(a) >= 4 and np.hypot(*(a[0] - a[-1])) <= 2.0:
+                    shapes.append((c, a))
 
     names = {c: i for i, c in enumerate(CLASSES)}
     stem = os.path.splitext(os.path.basename(path))[0]
@@ -423,6 +434,12 @@ def label_drawing(path: str, out_dir: str, rules_path: Optional[str] = None, px_
                     hull = np.array([[bx0, by0], [bx1, by0], [bx1, by1], [bx0, by1]], np.float32)
                 poly = _clip(hull, x0, y0, x1 - 1, y1 - 1)
                 if len(poly) >= 3 and cv2.contourArea(poly) >= MIN_AREA_PX:
+                    labels.append((cls, poly - (x0, y0)))
+            for cls, a in shapes:
+                if a[:, 0].max() < x0 or a[:, 0].min() > x1 or a[:, 1].max() < y0 or a[:, 1].min() > y1:
+                    continue
+                poly = _clip(a.astype(np.float32), x0, y0, x1 - 1, y1 - 1)
+                if len(poly) >= 3 and abs(cv2.contourArea(poly)) >= MIN_AREA_PX:
                     labels.append((cls, poly - (x0, y0)))
             for cls in PIECES:
                 m = Image.new("L", (tile_px, tile_px), 0)
@@ -510,9 +527,54 @@ def _nms(boxes: np.ndarray, scores: np.ndarray, iou: float) -> List[int]:
     return keep
 
 
+def _detect_tiles(net, gray: np.ndarray, kw: Dict[str, Any], tta: bool = False):
+    """Overlapping 1000 px tiles; detections cut by an inner tile edge are dropped (a neighbour sees them whole).
+    tta adds a mirrored pass per tile. Returns (boxes xyxy, scores, class ids, polygons) in image pixels."""
+    import cv2
+
+    H, W = gray.shape
+    tile, stride = TILE_PX, int(TILE_PX * 0.8)
+    ys = list(range(0, max(1, H - tile) + 1, stride)) or [0]
+    xs = list(range(0, max(1, W - tile) + 1, stride)) or [0]
+    if ys[-1] + tile < H:
+        ys.append(H - tile)
+    if xs[-1] + tile < W:
+        xs.append(W - tile)
+    rgb = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+    boxes, scores, classes, polys = [], [], [], []
+    for y in ys:
+        for x in xs:
+            y, x = max(0, y), max(0, x)
+            crop = rgb[y:y + tile, x:x + tile]
+            if crop.size == 0 or crop.min() > 200:  # blank paper
+                continue
+            cw = crop.shape[1]
+            for flip in ((False, True) if tta else (False,)):
+                r = net.predict(np.ascontiguousarray(crop[:, ::-1]) if flip else crop, **kw)[0]
+                if r.boxes is None or not len(r.boxes):
+                    continue
+                b = r.boxes.xyxy.cpu().numpy().copy()
+                xy = list(r.masks.xy) if r.masks is not None else [None] * len(b)
+                if flip:
+                    b[:, [0, 2]] = cw - b[:, [2, 0]]
+                    xy = [None if p is None else np.stack([cw - p[:, 0], p[:, 1]], 1) for p in xy]
+                b += [x, y, x, y]
+                for k in range(len(b)):
+                    bx = b[k]
+                    edge = (bx[0] <= x + 2 and x > 0) or (bx[1] <= y + 2 and y > 0) or \
+                           (bx[2] >= x + tile - 2 and x + tile < W) or (bx[3] >= y + tile - 2 and y + tile < H)
+                    if edge:
+                        continue
+                    boxes.append(bx)
+                    scores.append(float(r.boxes.conf[k]))
+                    classes.append(int(r.boxes.cls[k]))
+                    polys.append(None if xy[k] is None else xy[k] + [x, y])
+    return boxes, scores, classes, polys
+
+
 def detect_image(path: str, model: str, px_per_m: Optional[float] = None, scale: Optional[float] = None,
                  dpi: Optional[float] = None, conf: float = 0.25, page: int = 0, imgsz: int = 1024,
-                 device: Optional[str] = None) -> Dataset:
+                 device: Optional[str] = None, tta: bool = False) -> Dataset:
     """Run a floor-plan segmentation model over a plan image, tile by tile, and return a Dataset.
 
     Scale: give px_per_m directly, or the drawing scale (e.g. 100 for 1:100) together with the image's dpi (read
@@ -536,44 +598,42 @@ def detect_image(path: str, model: str, px_per_m: Optional[float] = None, scale:
     if not px_per_m:
         ds.warn("No scale given: the plan was read at its own resolution and areas are in pixels. The model was "
                 "trained at 50 px per metre; pass --scale and --dpi (or --px-per-m) for better results and m2.")
+    net = YOLO(model)
+    names = net.names
+    kw = dict(imgsz=imgsz, conf=conf, verbose=False, retina_masks=True)
+    if device:
+        kw["device"] = device
+
+    if not px_per_m:
+        # No scale given. At the wrong scale the model misses most doors, so probe a ladder of scales, keep the one
+        # where doors are found most confidently, measure them there, then re-read at the model's 50 px/m.
+        best: Tuple[float, List[float]] = (0.0, [])
+        top = min(1.0, 4000 / max(gray.shape))
+        for f in (top, top * 0.7, top * 0.5, top * 0.35, top * 0.25):
+            if max(gray.shape) * f < 600:
+                break
+            probe = gray if f == 1.0 else cv2.resize(gray, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+            bx, sc, cl, _p = _detect_tiles(net, probe, dict(kw, conf=max(conf, 0.3)), tta=False)
+            found = [(max(b[2] - b[0], b[3] - b[1]) / f, s) for b, s, c in zip(bx, sc, cl) if "door" in str(names[c])]
+            strength = sum(s for _, s in found)
+            if strength > best[0]:
+                best = (strength, [d for d, _ in found])
+        doors = best[1]
+        est = float(np.median(doors)) / DOOR_M if len(doors) >= 3 else None
+        if est and not 0.1 <= PX_PER_M / est <= 4.0:   # an implausible rescale: trust nothing
+            ds.warn(f"Scale estimate from doors ({est:.0f} px/m) is implausible and was ignored.")
+            doors = []
+        if len(doors) >= 3:
+            px_per_m = float(np.median(doors)) / DOOR_M
+            ds.meta["scale_source"] = f"estimated from {len(doors)} doors (median {np.median(doors):.0f} px = {DOOR_M} m)"
+            ds.warnings = [w for w in ds.warnings if not w.startswith("No scale given")]
+            ds.warn(f"No scale given: estimated {px_per_m:.1f} px/m from {len(doors)} doors. Pass --scale and --dpi "
+                    "(or --px-per-m) when the plan has a known scale.")
+        resize = (PX_PER_M / px_per_m) if px_per_m else 1.0
     if abs(resize - 1) > 0.02:
         gray = cv2.resize(gray, None, fx=resize, fy=resize, interpolation=cv2.INTER_AREA if resize < 1 else cv2.INTER_CUBIC)
     H, W = gray.shape
-    net = YOLO(model)
-    names = net.names
-    tile, stride = TILE_PX, int(TILE_PX * 0.8)
-    boxes, scores, classes, polys = [], [], [], []
-    ys = list(range(0, max(1, H - tile) + 1, stride)) or [0]
-    xs = list(range(0, max(1, W - tile) + 1, stride)) or [0]
-    if ys[-1] + tile < H:
-        ys.append(H - tile)
-    if xs[-1] + tile < W:
-        xs.append(W - tile)
-    rgb = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
-    for y in ys:
-        for x in xs:
-            crop = rgb[max(0, y):y + tile, max(0, x):x + tile]
-            if crop.size == 0 or crop.min() > 200:  # blank paper
-                continue
-            kw = dict(imgsz=imgsz, conf=conf, verbose=False, retina_masks=True)
-            if device:
-                kw["device"] = device
-            r = net.predict(crop, **kw)[0]
-            if r.boxes is None or not len(r.boxes):
-                continue
-            b = r.boxes.xyxy.cpu().numpy() + [max(0, x), max(0, y), max(0, x), max(0, y)]
-            xy = r.masks.xy if r.masks is not None else [None] * len(b)
-            for k in range(len(b)):
-                bx = b[k]
-                # drop detections cut by an inner tile edge; the overlapping tile sees them whole
-                edge = (bx[0] <= x + 2 and x > 0) or (bx[1] <= y + 2 and y > 0) or \
-                       (bx[2] >= x + tile - 2 and x + tile < W) or (bx[3] >= y + tile - 2 and y + tile < H)
-                if edge:
-                    continue
-                boxes.append(bx)
-                scores.append(float(r.boxes.conf[k]))
-                classes.append(int(r.boxes.cls[k]))
-                polys.append(None if xy[k] is None else xy[k] + [max(0, x), max(0, y)])
+    boxes, scores, classes, polys = _detect_tiles(net, gray, kw, tta=tta)
     keep: List[int] = []
     if boxes:
         B, S, C = np.array(boxes), np.array(scores), np.array(classes)

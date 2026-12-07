@@ -420,8 +420,10 @@ drawn but not labelled; each run lists the most common ones, so you can add rule
 
 **detect** tiles the image with overlap, runs the model, merges duplicates, and writes `detections` (one row per
 element: class, group, confidence, box, area, polygon) and `element_counts` to Excel, CSV, SQLite, JSONL or HTML.
-With a scale, areas are in m² and walls get an approximate length. These are model estimates: check them against
-the plan.
+With a scale, areas are in m² and walls get an approximate length. Without one, detect probes several sizes, measures
+the doors it finds (a door is taken as 0.85 m) and re-reads the plan at the model's scale; the manifest says when the
+scale was estimated. `--tta` also reads each tile mirrored. Closed outlines on room/area layers become `room`
+labels. These are model estimates: check them against the plan.
 
 ## Python API
 
