@@ -64,7 +64,7 @@ def takeoff(p):
     s.rect(40, 56, 240, 410, 24, "card")
     s.text(62, 92, "IfcSlab", 20, 600, mono=True); s.text(62, 116, "Example element", 13.5, 400, "sub")
     for i, (k, v) in enumerate([("Material", "Concrete"), ("Type", "Slab"), ("Storey", "Ground Floor"), ("IsExternal", "false"),
-                                ("Quantity set", "NetArea, NetVolume"), ("Geometry", "triangulated mesh")]):
+                                ("Qto", "NetArea, NetVolume"), ("Geometry", "triangulated mesh")]):
         y = 150 + i * 46
         s.line(62, y - 16, 258, y - 16, "line", 1)
         s.text(62, y + 6, k, 13, 500, "sub"); s.text(258, y + 6, v, 13.5, 500, "ink", "end")
