@@ -1,5 +1,7 @@
 # bim2data: convert IFC, DXF and DWG to Excel, CSV, JSON, SQLite and 3D, with quantity take-off, QC and cost estimates
 
+**Guide, worked demo and install:** [constructelligence.co/guides/ifc-dxf-dwg-to-excel/](https://constructelligence.co/guides/ifc-dxf-dwg-to-excel/) · More tools: [open-source construction tools](https://constructelligence.co/guides/open-source-construction-tools/)
+
 **bim2data** is a free, open-source Python tool and command-line program that turns BIM and CAD
 files into data. Give it an **IFC** model or a **DXF/DWG** drawing (or a folder of them) and it
 writes an Excel workbook, CSV tables, JSON Lines, a SQLite database, a GLB 3D model, an SVG plan,
