@@ -31,6 +31,7 @@ jobs:
       - run: python -m build
       - run: twine check dist/*
       - run: pip install dist/*.whl && bim2data doctor
+      - run: cd "$RUNNER_TEMP" && bim2data demo -o demo  # the installed wheel carries its samples
 
   docker:
     runs-on: ubuntu-latest

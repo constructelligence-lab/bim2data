@@ -55,3 +55,6 @@ bim2data = "bim2data.cli:main"
 
 [tool.setuptools]
 packages = ["bim2data"]
+
+[tool.setuptools.package-data]
+bim2data = ["samples/*"]

@@ -556,3 +556,27 @@ def test_vote_blocks_needs_agreement():
     boxes = [[100 * i, 0, 100 * i + 40, 40] for i in range(4)]
     _a, table, _u = vote_blocks(items, np.array(boxes, float), np.full(4, 0.7), ["sink", "toilet", "sink", "toilet"])
     assert table[0]["class"] is None    # a 50/50 split is not a decision
+
+
+def test_bundled_samples_match_examples():
+    import filecmp
+    from bim2data.cli import SAMPLES
+
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    names = sorted(os.listdir(SAMPLES))
+    assert "sample-house.ifc" in names and "sample-plan.dxf" in names
+    for n in names:
+        assert filecmp.cmp(os.path.join(SAMPLES, n), os.path.join(here, "examples", n), shallow=False), n
+
+
+def test_demo_runs_on_bundled_samples(tmp_path, capsys):
+    from bim2data.cli import main
+
+    out = tmp_path / "demo"
+    assert main(["demo", "-o", str(out)]) == 0
+    for rel in ("house/sample-house.report.html", "house/sample-house.xlsx", "house/sample-house.glb",
+                "plan/sample-plan.svg", "diff/diff.glb", "diff/changes.csv"):
+        assert (out / rel).exists(), rel
+    text = capsys.readouterr().out
+    assert "1 added · 1 removed · 2 modified" in text
+    assert main(["demo", "-o", str(out)]) == 2  # refuses to overwrite without --force

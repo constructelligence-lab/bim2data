@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `demo`: runs convert, project rules, a price book and diff on sample models bundled in the package, so the tool
+  can be tried without a model (`bim2data demo --open`). The wheel now carries `bim2data/samples/`; a test keeps them
+  byte-identical to `examples/`.
+- Live demo site (docs/build_site.py, deployed by pages.yml): the 3D model and colour-coded diff in the browser, the
+  HTML report, the DXF plan and every output to download, all written by bim2data in the same build.
+- README: real output screenshots (docs/make_screenshots.py, light and dark) and a "Try it without a model" section.
+
 - `label`: DXF/DWG floor plans to labelled training tiles for instance segmentation (YOLO-seg), classes from block
   and layer names (US, UK and Chinese naming), FloorPlanCAD scale and class list, coverage report of unmatched blocks.
 - `detect`: read a plan image (PNG, JPG, PDF page) with a floor-plan segmentation model into `detections` and

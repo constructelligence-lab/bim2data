@@ -1,4 +1,4 @@
-"""Command line: bim2data convert | info | qc | takeoff | ids | estimate | diff | label | detect | doctor | mcp."""
+"""Command line: bim2data demo | convert | info | qc | takeoff | ids | estimate | diff | label | detect | doctor | mcp."""
 
 from __future__ import annotations
 
@@ -241,6 +241,61 @@ def cmd_diff(a) -> int:
     return 0
 
 
+SAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "samples")
+
+
+def cmd_demo(a) -> int:
+    """Run the whole pipeline on the bundled samples, so there is something to look at without a model."""
+    import shutil
+
+    from .core import convert
+
+    out = os.path.abspath(a.out)
+    if os.path.exists(out) and os.listdir(out) and not a.force:
+        print(f"{out} already exists; pass --force to overwrite it.", file=sys.stderr)
+        return 2
+    inputs = os.path.join(out, "inputs")
+    os.makedirs(inputs, exist_ok=True)
+    for name in sorted(os.listdir(SAMPLES)):
+        shutil.copy2(os.path.join(SAMPLES, name), inputs)
+    house, house2 = os.path.join(inputs, "sample-house.ifc"), os.path.join(inputs, "sample-house-v2.ifc")
+    plan = os.path.join(inputs, "sample-plan.dxf")
+
+    print("bim2data demo: a two-storey house (IFC4), a changed version of it and a DXF floor plan.\n")
+    steps = [
+        ("convert the IFC model, check project rules, price it", house, os.path.join(out, "house"),
+         {"rules": os.path.join(inputs, "rules.json"), "prices": os.path.join(inputs, "prices.csv")}),
+        ("convert the DXF floor plan", plan, os.path.join(out, "plan"), {}),
+    ]
+    for label, src, dst, extra in steps:
+        res = convert(src, out_dir=dst, force=True, **extra)
+        m = res.manifest
+        count = m.get("element_count", m.get("entity_count"))
+        print(f"✓ {label}: {count:,} {'elements' if m['kind'] == 'ifc' else 'entities'} → {os.path.relpath(dst)}")
+        for w in m["warnings"]:
+            print(f"  ! {w}")
+    import io
+
+    captured, stdout = io.StringIO(), sys.stdout
+    sys.stdout = captured
+    try:
+        rc = cmd_diff(argparse.Namespace(old=house, new=house2, out=os.path.join(out, "diff"), force=True,
+                                         move_tolerance=0.001, json=False))
+    finally:
+        sys.stdout = stdout
+    print("✓ compare it with the changed version → " + os.path.relpath(os.path.join(out, "diff")))
+    print("  " + (captured.getvalue().splitlines() or [""])[0])
+    report = os.path.join(out, "house", "sample-house.report.html")
+    print(f"\nOpen the report:   {report}")
+    print(f"Open the workbook: {os.path.join(out, 'house', 'sample-house.xlsx')}")
+    print("Then try your own: bim2data convert your-model.ifc")
+    if a.open:
+        import webbrowser
+
+        webbrowser.open("file://" + report)
+    return rc
+
+
 def cmd_label(a) -> int:
     from .plans import label_drawing
 
@@ -361,6 +416,12 @@ def main(argv=None) -> int:
                                  "IFC, DXF and DWG to Excel, CSV, JSONL, SQLite, GLB and SVG.")
     ap.add_argument("--version", action="version", version=f"bim2data {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
+
+    dm = sub.add_parser("demo", help="try it now: convert, check, price and diff the bundled sample models")
+    dm.add_argument("-o", "--out", default="bim2data-demo", help="output folder (default: ./bim2data-demo)")
+    dm.add_argument("--force", action="store_true", help="overwrite an existing output folder")
+    dm.add_argument("--open", action="store_true", help="open the HTML report in a browser")
+    dm.set_defaults(fn=cmd_demo)
 
     c = sub.add_parser("convert", help="convert files or whole folders")
     c.add_argument("paths", nargs="+", help="files or folders")

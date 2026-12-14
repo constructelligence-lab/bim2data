@@ -1,6 +1,6 @@
 # bim2data: convert IFC, DXF and DWG to Excel, CSV, JSON, SQLite and 3D, with quantity take-off, QC and cost estimates
 
-**Guide, worked demo and install:** [constructelligence.co/guides/ifc-dxf-dwg-to-excel/](https://constructelligence.co/guides/ifc-dxf-dwg-to-excel/) · More tools: [open-source construction tools](https://constructelligence.co/guides/open-source-construction-tools/)
+**[See it working: live demo →](https://constructelligence-lab.github.io/bim2data/)** · [Guide](https://constructelligence.co/guides/ifc-dxf-dwg-to-excel/) · More tools: [open-source construction tools](https://constructelligence.co/guides/open-source-construction-tools/)
 
 **bim2data** is a free, open-source Python tool and command-line program that turns BIM and CAD
 files into data. Give it an **IFC** model or a **DXF/DWG** drawing (or a folder of them) and it
@@ -8,7 +8,8 @@ writes an Excel workbook, CSV tables, JSON Lines, a SQLite database, a GLB 3D mo
 BCF issues and a one-page HTML report. Revit users export IFC first (see [Revit and DWG](#revit-and-dwg)).
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
+  <a href="#try-it-without-a-model">Try it</a> ·
+  <a href="https://constructelligence-lab.github.io/bim2data/">Live demo</a> ·
   <a href="#common-tasks">Common tasks</a> ·
   <a href="#how-it-compares">Compare</a> ·
   <a href="#faq">FAQ</a> ·
@@ -25,17 +26,29 @@ BCF issues and a one-page HTML report. Revit users export IFC first (see [Revit 
   <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-6e6e73?style=flat-square">
 </p>
 
+## Try it without a model
+
+No model to hand? `bim2data demo` runs the whole pipeline on a bundled sample house (IFC4), a changed
+version of it and a DXF floor plan, then opens the report:
+
 ```bash
 pip install git+https://github.com/constructelligence-lab/bim2data
-bim2data convert model.ifc        # Excel, CSV, JSON, SQLite, GLB, BCF and an HTML report, next to the file
+bim2data demo --open              # convert, check, price and diff the samples
+bim2data convert model.ifc        # then your own: Excel, CSV, JSON, SQLite, GLB, BCF and an HTML report
 ```
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/how-it-works-dark.svg">
-    <img src="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/how-it-works-light.svg" alt="bim2data reads IFC, DXF and DWG files, classifies, measures, checks, estimates and compares them, and writes Excel, CSV, JSON, SQLite, GLB, SVG, BCF and HTML reports. Use it from the command line, Python, an MCP server or a GitHub Action." width="1000">
-  </picture>
-</p>
+With [uv](https://docs.astral.sh/uv/) there is nothing to install first:
+`uvx --from git+https://github.com/constructelligence-lab/bim2data bim2data demo --open`
+
+These are screenshots of that output, not mock-ups. The [live demo](https://constructelligence-lab.github.io/bim2data/)
+has the 3D model to orbit and every file to download.
+
+<table>
+<tr>
+<td width="55%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/screenshots/report-dark.png"><img src="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/screenshots/report-light.png" alt="The HTML report bim2data writes for the sample house: 18 elements, 2 storeys, IFC4, 72% of records passing QC, a priced estimate, and elements by class"></picture><br><sub><b>The report:</b> counts, QC, take-off and the estimate</sub></td>
+<td width="45%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/screenshots/diff-dark.png"><img src="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/screenshots/diff-light.png" alt="The colour-coded 3D diff bim2data writes between two versions of the sample house: a removed wall in red, a modified wall and column in orange, everything unchanged in translucent grey"></picture><br><sub><b>The model diff:</b> removed in red, modified in orange, added in green</sub></td>
+</tr>
+</table>
 
 It also does the work that usually comes after conversion:
 
@@ -50,8 +63,18 @@ It also does the work that usually comes after conversion:
 
 MIT licence. Runs offline on Windows, macOS and Linux. Reads IFC2x3, IFC4 and IFC4.3 (bridges, roads, rail).
 
+<p align="center"><strong>If bim2data saves you an afternoon of copying model data into spreadsheets, a ⭐ helps other people find it.</strong></p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/how-it-works-dark.svg">
+    <img src="https://raw.githubusercontent.com/constructelligence-lab/bim2data/main/docs/how-it-works-light.svg" alt="bim2data reads IFC, DXF and DWG files, classifies, measures, checks, estimates and compares them, and writes Excel, CSV, JSON, SQLite, GLB, SVG, BCF and HTML reports. Use it from the command line, Python, an MCP server or a GitHub Action." width="1000">
+  </picture>
+</p>
+
 ## Contents
 
+- [Try it without a model](#try-it-without-a-model)
 - [Common tasks](#common-tasks)
 - [What you get](#what-you-get)
 - [Quick start](#quick-start)
@@ -139,6 +162,7 @@ Each IFC element record holds the following:
 ## Quick start
 
 ```bash
+bim2data demo --open                            # try it on the bundled samples first
 bim2data convert model.ifc                      # everything, into model.ifc.bim2data/
 bim2data convert drawings/ -o out/              # a whole folder, recursively
 bim2data convert plan.dxf --to xlsx,svg         # just some formats
@@ -155,7 +179,7 @@ bim2data mcp                                    # run the MCP server over stdio
 
 Add `--json` to `convert`, `info`, `qc` or `diff` for machine-readable output.
 
-Try it on the samples in [`examples/`](https://github.com/constructelligence-lab/bim2data/blob/main/examples): a two-storey house in IFC4 (with a planted
+`bim2data demo` runs on copies of these. Try them yourself in [`examples/`](https://github.com/constructelligence-lab/bim2data/blob/main/examples): a two-storey house in IFC4 (with a planted
 duplicate wall and an unclassified proxy), a changed version of it, a DXF floor plan and a rules
 file. `python examples/make_samples.py` rebuilds them from code.
 
