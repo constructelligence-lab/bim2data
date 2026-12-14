@@ -244,6 +244,15 @@ def cmd_diff(a) -> int:
 SAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "samples")
 
 
+def _shown(path: str) -> str:
+    """A short path for messages; relpath fails across Windows drives, so fall back to the full path."""
+    try:
+        rel = os.path.relpath(path)
+    except ValueError:
+        return path
+    return path if rel.startswith("..") else rel
+
+
 def cmd_demo(a) -> int:
     """Run the whole pipeline on the bundled samples, so there is something to look at without a model."""
     import shutil
@@ -271,7 +280,7 @@ def cmd_demo(a) -> int:
         res = convert(src, out_dir=dst, force=True, **extra)
         m = res.manifest
         count = m.get("element_count", m.get("entity_count"))
-        print(f"✓ {label}: {count:,} {'elements' if m['kind'] == 'ifc' else 'entities'} → {os.path.relpath(dst)}")
+        print(f"✓ {label}: {count:,} {'elements' if m['kind'] == 'ifc' else 'entities'} → {_shown(dst)}")
         for w in m["warnings"]:
             print(f"  ! {w}")
     import io
@@ -283,7 +292,7 @@ def cmd_demo(a) -> int:
                                          move_tolerance=0.001, json=False))
     finally:
         sys.stdout = stdout
-    print("✓ compare it with the changed version → " + os.path.relpath(os.path.join(out, "diff")))
+    print("✓ compare it with the changed version → " + _shown(os.path.join(out, "diff")))
     print("  " + (captured.getvalue().splitlines() or [""])[0])
     report = os.path.join(out, "house", "sample-house.report.html")
     print(f"\nOpen the report:   {report}")

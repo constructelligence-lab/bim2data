@@ -580,3 +580,13 @@ def test_demo_runs_on_bundled_samples(tmp_path, capsys):
     text = capsys.readouterr().out
     assert "1 added · 1 removed · 2 modified" in text
     assert main(["demo", "-o", str(out)]) == 2  # refuses to overwrite without --force
+
+
+def test_demo_paths_across_windows_drives(monkeypatch):
+    from bim2data import cli
+
+    def other_drive(path, start=None):
+        raise ValueError("path is on mount 'C:', start on mount 'D:'")
+
+    monkeypatch.setattr(cli.os.path, "relpath", other_drive)
+    assert cli._shown("C:/out/demo") == "C:/out/demo"
