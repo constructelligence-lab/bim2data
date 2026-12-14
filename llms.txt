@@ -1,6 +1,6 @@
 # bim2data
 
-> Open-source (MIT) Python library, CLI and MCP server that converts IFC, DXF and DWG files to Excel, CSV, JSONL, SQLite, GLB, SVG, BCF, Parquet and HTML, writes property edits back to IFC, and adds quantity take-off (MasterFormat/Uniformat, SI units), door/window/room schedules, unit-price cost estimates, data-quality checks, project rules, buildingSMART IDS validation and a model diff. Revit files must be exported to IFC first.
+> Open-source (MIT) Python library, CLI and MCP server that converts IFC (2x3, 4, 4.3 and IFC5/IFCX), DXF and DWG files to Excel, CSV, JSONL, SQLite, GLB, SVG, BCF, Parquet and HTML, writes property edits back to IFC, and adds quantity take-off (MasterFormat/Uniformat, SI units), door/window/room schedules, unit-price cost estimates, data-quality checks, project rules, buildingSMART IDS validation and a model diff. Revit files must be exported to IFC first.
 
 - [README](README.md): features, common tasks, FAQ, comparison with DDC cad2data
 - [AGENTS.md](AGENTS.md): units, field names and conventions for AI agents
@@ -10,6 +10,7 @@
 Key commands: `bim2data demo|convert|info|query|tables|qc|ids|estimate|diff|set|apply|doctor|mcp`
 - `bim2data set` / `bim2data apply` write property edits (from filters, or from an edited Excel/CSV export) into a NEW IFC file.
 - MCP server: `bim2data mcp` (11 tools incl. set_properties, 4 prompts). Claude Code plugin: `/plugin marketplace add constructelligence-lab/bim2data`.
+- IFC5: `.ifcx` is read (with `--layer` overlays) and written (`--to ifcx`); edits to an .ifcx become an overlay layer.
 - Agent skill: plugins/bim2data/skills/bim2data/SKILL.md
 - `bim2data label` turns DXF/DWG floor plans into YOLO-seg training tiles; `bim2data detect` reads a plan image with a floor-plan model into tables.
 

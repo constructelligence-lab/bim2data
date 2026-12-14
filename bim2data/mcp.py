@@ -20,7 +20,7 @@ from . import __version__
 
 SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 INSTRUCTIONS = (
-    "Reads BIM and CAD files (IFC, DXF, and DWG when a converter is installed) on the user's machine. "
+    "Reads BIM and CAD files (IFC, IFC5 .ifcx, DXF, and DWG when a converter is installed) on the user's machine. "
     "Start with inspect_file, then query_elements, quantity_takeoff, qc_report, get_schedule, estimate_cost, or "
     "describe_tables + sql_query for anything else. Quantities come from the model's own quantity sets where present "
     "and otherwise from geometry; say which when you report them, and remind the user that a model take-off and any "
@@ -274,7 +274,7 @@ def _p(desc):
     return {"type": "string", "description": desc}
 
 
-PATH = _p("Absolute path to an .ifc, .ifczip, .dxf or .dwg file.")
+PATH = _p("Absolute path to an .ifc, .ifczip, .ifcx (IFC5), .dxf or .dwg file.")
 TOOLS = [
     ("inspect_file", "Summary of a model or drawing: schema/version, units, element classes or layers, "
      "locations (storeys or facility parts), blocks, data-quality summary and warnings. Call this first.",
@@ -324,7 +324,7 @@ TOOLS = [
      "flat columns like Pset_WallCommon.IsExternal; '*' = has any value, '' = has none) and give `values` such as "
      "{\"Pset_WallCommon.FireRating\": \"2HR\"}, or give explicit `edits`. Previews by default (dry_run true): show the "
      "user the change list and only write after they agree. Quantity sets (Qto_*) cannot be edited.",
-     {"path": _p("Absolute path to the source .ifc file."),
+     {"path": _p("Absolute path to the source .ifc or .ifcx file (an .ifcx gets an overlay layer)."),
       "where": {"type": "object", "description": "filter, e.g. {\"ifc_class\": \"IfcWall\", \"Pset_WallCommon.IsExternal\": true}"},
       "values": {"type": "object", "description": "what to set on every matching element, keyed Pset_Name.Property or Name/Tag"},
       "edits": {"type": "array", "description": "explicit edits: [{id: GlobalId, set: Pset name or null for attributes, name, value}]",

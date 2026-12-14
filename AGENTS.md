@@ -33,6 +33,8 @@ clients that work with building models and drawings through bim2data.
   "is". Author classifications are in `classifications`.
 - **Location.** Use `location` for grouping: it is the storey in buildings and the facility part in
   bridges, roads and railways. `storey` is null outside buildings.
+- **IFC5 (.ifcx)** is read and written like IFC. Overlay layers stack with `--layer` (later wins); editing an
+  .ifcx writes a small overlay layer, not a copy. IFC5 is an alpha: say so when it matters.
 - **Never overwrite.** `convert` refuses an existing output folder. Pass `--force` only when the user asked for it.
 
 ## Editing a model

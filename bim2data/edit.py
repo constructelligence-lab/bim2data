@@ -157,8 +157,10 @@ def apply_edits(path: str, edits: List[Dict[str, Any]], out_path: Optional[str] 
     import ifcopenshell.util.element as E
 
     path = os.path.abspath(os.path.expanduser(path))
+    if os.path.splitext(path)[1].lower() == ".ifcx":
+        return _apply_ifcx(path, edits, out_path, force, dry_run)
     if os.path.splitext(path)[1].lower() != ".ifc":
-        raise EditError("Only .ifc files can be edited (not .ifczip, DXF or DWG).")
+        raise EditError("Only .ifc and .ifcx files can be edited (not .ifczip, DXF or DWG).")
     if out_path is None:
         out_path = os.path.splitext(path)[0] + ".edited.ifc"
     out_path = os.path.abspath(os.path.expanduser(out_path))
@@ -307,3 +309,71 @@ def edits_for(records: Iterable[Dict[str, Any]], where: Dict[str, Any], values: 
             else:
                 raise EditError(f"{key!r}: give a property as Pset_Name.Property, or one of Name, Description, ObjectType, Tag")
     return edits
+
+
+IFCX_ATTRIBUTES = {"Name": "bsi::ifc::prop::Name", "Description": "bsi::ifc::prop::Description",
+                   "ObjectType": "bim2data::object_type", "Tag": "bim2data::tag"}
+
+
+def _apply_ifcx(path: str, edits: List[Dict[str, Any]], out_path: Optional[str], force: bool,
+                dry_run: bool) -> Dict[str, Any]:
+    """IFC5: the edits become a layer that imports the model, holding only the changed attributes."""
+    from .ifcx import guid_to_uuid, read_ifcx, write_overlay
+
+    if out_path is None:
+        out_path = os.path.splitext(path)[0] + ".edited.ifcx"
+    out_path = os.path.abspath(os.path.expanduser(out_path))
+    if out_path == path:
+        raise EditError("Write the edits to a new layer file; the source is never overwritten.")
+    if not dry_run and os.path.exists(out_path) and not force:
+        raise EditError(f"{out_path} already exists; pass force to overwrite it.")
+    ds = read_ifcx(path, geometry=False)
+    by_id = {r["id"]: r for r in ds.records}
+    changes, unchanged, problems, seen = [], 0, [], set()
+    for e in edits:
+        guid, set_name, prop = str(e.get("id") or ""), e.get("set"), e.get("name")
+        rec = by_id.get(guid)
+        if rec is None or not prop:
+            problems.append({"id": guid, "name": prop, "problem": "no element with this id" if prop else "an edit needs id and name"})
+            continue
+        key = (guid, set_name, prop)
+        if key in seen:
+            problems.append({"id": guid, "set": set_name, "name": prop, "problem": "edited twice; the first value was kept"})
+            continue
+        seen.add(key)
+        try:
+            if not set_name:
+                if prop not in IFCX_ATTRIBUTES:
+                    raise EditError(f"{prop} is not an editable attribute (editable: {', '.join(IFCX_ATTRIBUTES)})")
+                old = rec.get({"Name": "name", "Description": "description", "ObjectType": "object_type", "Tag": "tag"}[prop])
+                new = None if e.get("value") is None else str(e["value"])
+                how = "attribute"
+            else:
+                if set_name.startswith("Qto_") or (set_name == "IFC5" and prop in ("Volume", "NetVolume", "NetArea",
+                                                                                      "NetSideArea", "CrossSectionArea")):
+                    raise EditError("quantities are measured from the model; edit the geometry instead")
+                own = (rec.get("psets") or {}).get(set_name, {})
+                inherited = (rec.get("type_psets") or {}).get(set_name, {})
+                old = own.get(prop, inherited.get(prop))
+                new = _cast(e.get("value"), old)
+                how = "updated" if prop in own else ("override of type value" if prop in inherited else "added")
+            if _same(old, new):
+                unchanged += 1
+                continue
+            try:
+                target = guid_to_uuid(guid)
+            except Exception:
+                target = guid  # a part reached through a type: its tree path
+            changes.append({"id": guid, "element_name": rec.get("name"), "ifc_class": rec.get("ifc_class"),
+                            "set": set_name, "property": prop, "old": old, "new": new, "how": how,
+                            "ifcx_target": target, "ifcx_attribute": IFCX_ATTRIBUTES.get(prop) if not set_name else None})
+        except EditError as exc:
+            problems.append({"id": guid, "set": set_name, "name": prop, "problem": str(exc)})
+    if changes and not dry_run:
+        write_overlay(path, changes, out_path)
+    for c in changes:
+        c.pop("ifcx_target", None)
+        c.pop("ifcx_attribute", None)
+    return {"source": path, "out_path": None if dry_run or not changes else out_path, "dry_run": dry_run,
+            "changed": len(changes), "unchanged": unchanged, "problems": problems, "changes": changes,
+            "note": "IFC5: the edits are a layer that imports the model; open the layer to see the edited model."}

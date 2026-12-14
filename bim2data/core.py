@@ -12,12 +12,13 @@ from typing import Any, Dict, Iterable, List, Optional
 from . import __version__
 from .model import Dataset
 
-SUPPORTED = {".ifc": "ifc", ".ifczip": "ifc", ".dxf": "dxf", ".dwg": "dwg"}
+SUPPORTED = {".ifc": "ifc", ".ifczip": "ifc", ".ifcx": "ifcx", ".dxf": "dxf", ".dwg": "dwg"}
 CLOSED = {".rvt": "Revit project", ".rfa": "Revit family", ".rte": "Revit template",
           ".nwd": "Navisworks", ".nwc": "Navisworks cache", ".pln": "Archicad", ".dgn": "MicroStation DGN",
           ".skp": "SketchUp"}
-ALL_FORMATS = ("xlsx", "csv", "jsonl", "sqlite", "glb", "svg", "bcf", "html", "parquet")
-DEFAULT_FORMATS = tuple(f for f in ALL_FORMATS if f != "parquet")  # parquet needs an optional dependency
+ALL_FORMATS = ("xlsx", "csv", "jsonl", "sqlite", "glb", "svg", "bcf", "html", "parquet", "ifcx")
+# parquet needs an optional dependency; ifcx (IFC5 alpha, with geometry) is large and asked for by name
+DEFAULT_FORMATS = tuple(f for f in ALL_FORMATS if f not in ("parquet", "ifcx"))
 
 
 class UnsupportedFormat(ValueError):
@@ -54,13 +55,19 @@ def file_kind(path: str) -> str:
 def read(path: str, geometry: bool = True, svg: bool = True, qc: bool = True, paperspace: bool = False,
          threads: Optional[int] = None, rules: Optional[str] = None,
          prices: Optional[str] = None, currency: str = "",
-         ids: Optional[str] = None) -> Dataset:
+         ids: Optional[str] = None, layers: Optional[List[str]] = None) -> Dataset:
     """Read one file into a Dataset (records, tables, meshes) without writing anything."""
     kind = file_kind(path)
+    if layers and kind != "ifcx":
+        raise ValueError("--layer stacks IFC5 (.ifcx) layers on an .ifcx model.")
     if kind == "ifc":
         from .ifc import read_ifc
 
         ds = read_ifc(path, geometry=geometry, threads=threads)
+    elif kind == "ifcx":
+        from .ifcx import read_ifcx
+
+        ds = read_ifcx(path, geometry=geometry, layers=layers)
     elif kind == "dxf":
         from .dxf import read_dxf
 
@@ -82,7 +89,7 @@ def read(path: str, geometry: bool = True, svg: bool = True, qc: bool = True, pa
 
         check_ids(ds, path, ids)
     if prices:
-        if kind != "ifc":
+        if ds.kind != "ifc":
             ds.warn("Cost estimates need an IFC model; the price book was ignored.")
         else:
             from .estimate import build_estimate, load_prices
@@ -107,7 +114,7 @@ def convert(path: str, out_dir: Optional[str] = None, formats: Iterable[str] = D
             force: bool = False, qc: bool = True, paperspace: bool = False,
             threads: Optional[int] = None, rules: Optional[str] = None,
             geometry: bool = True, prices: Optional[str] = None, currency: str = "",
-            ids: Optional[str] = None) -> ConversionResult:
+            ids: Optional[str] = None, layers: Optional[List[str]] = None) -> ConversionResult:
     """Convert one file. Outputs go to `<file>.bim2data/` unless out_dir is given.
 
     An existing output folder is never overwritten unless force=True.
@@ -122,7 +129,8 @@ def convert(path: str, out_dir: Optional[str] = None, formats: Iterable[str] = D
 
     started = time.time()
     ds = read(path, geometry=geometry, svg="svg" in formats, qc=qc,
-              paperspace=paperspace, threads=threads, rules=rules, prices=prices, currency=currency, ids=ids)
+              paperspace=paperspace, threads=threads, rules=rules, prices=prices, currency=currency, ids=ids,
+              layers=layers)
     files, manifest = write_outputs(ds, path, out_dir, formats, started)
     return ConversionResult(source=path, out_dir=out_dir, files=files, manifest=manifest, dataset=ds)
 
@@ -156,6 +164,15 @@ def write_outputs(ds: Dataset, path: str, out_dir: str, formats: Iterable[str], 
         p = os.path.join(out_dir, f"{stem}.glb")
         if W.write_glb(ds, p):
             files.append(p)
+    if "ifcx" in formats:
+        if ds.kind == "ifc" and os.path.splitext(path)[1].lower() == ".ifc":
+            from .ifcx import write_ifcx
+
+            p = os.path.join(out_dir, f"{stem}.ifcx")
+            write_ifcx(path, p, ds=ds)
+            files.append(p)
+        elif os.path.splitext(path)[1].lower() != ".ifcx":
+            ds.warn("IFCX output needs an .ifc (STEP) model.")
     if "svg" in formats and ds.kind == "dxf":
         p = os.path.join(out_dir, f"{stem}.svg")
         if W.write_svg(ds, p):

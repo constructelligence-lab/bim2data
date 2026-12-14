@@ -35,7 +35,7 @@ def cmd_convert(a) -> int:
         try:
             res = convert(p, out_dir=out, formats=_formats(a.to), force=a.force, qc=not a.no_qc,
                           paperspace=a.paperspace, threads=a.threads, rules=a.rules, geometry=not a.no_geometry,
-                          prices=a.prices, currency=a.currency, ids=a.ids)
+                          prices=a.prices, currency=a.currency, ids=a.ids, layers=a.layer)
         except (UnsupportedFormat, FileExistsError, ValueError, RuntimeError, OSError) as exc:
             failures += 1
             results.append({"source": p, "error": str(exc)})
@@ -59,7 +59,7 @@ def cmd_convert(a) -> int:
 def cmd_info(a) -> int:
     from .core import read
 
-    ds = read(a.path, geometry=not a.fast, svg=False)
+    ds = read(a.path, geometry=not a.fast, svg=False, layers=a.layer)
     out = {"kind": ds.kind, **ds.meta, "warnings": ds.warnings}
     tables = ("classes", "qc_summary") if ds.kind == "ifc" else ("layers", "blocks", "qc_summary")
     if a.json:
@@ -550,7 +550,7 @@ def main(argv=None) -> int:
 
     c = sub.add_parser("convert", help="convert files or whole folders")
     c.add_argument("paths", nargs="+", help="files or folders")
-    c.add_argument("--to", default="default", help="comma list of xlsx,csv,jsonl,sqlite,glb,svg,bcf,html,parquet (default: all but parquet; 'all' includes parquet)")
+    c.add_argument("--to", default="default", help="comma list of xlsx,csv,jsonl,sqlite,glb,svg,bcf,html,parquet,ifcx (default: all but parquet and ifcx)")
     c.add_argument("-o", "--out", help="output folder (default: <file>.bim2data next to the file)")
     c.add_argument("--force", action="store_true", help="overwrite an existing output folder")
     c.add_argument("--no-qc", action="store_true", help="skip data-quality checks")
@@ -562,6 +562,8 @@ def main(argv=None) -> int:
     c.add_argument("--paperspace", action="store_true", help="DXF/DWG: also export paper-space layouts")
     c.add_argument("--no-recursive", action="store_true", help="do not descend into sub-folders")
     c.add_argument("--threads", type=int, help="geometry threads (default: CPUs - 1)")
+    c.add_argument("--layer", action="append", metavar="FILE.ifcx",
+                   help="IFC5: stack another .ifcx layer on top (repeatable; later layers win)")
     c.add_argument("--json", action="store_true", help="machine-readable result on stdout")
     c.set_defaults(fn=cmd_convert)
 
@@ -569,6 +571,7 @@ def main(argv=None) -> int:
     i.add_argument("path")
     i.add_argument("--fast", action="store_true", help="skip geometry (IFC)")
     i.add_argument("--top", type=int, default=20)
+    i.add_argument("--layer", action="append", metavar="FILE.ifcx", help="IFC5: stack another .ifcx layer on top")
     i.add_argument("--json", action="store_true")
     i.set_defaults(fn=cmd_info)
 

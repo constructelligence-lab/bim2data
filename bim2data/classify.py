@@ -129,7 +129,7 @@ MATERIAL_REFINED = {
 def _is_external(rec: Dict[str, Any]) -> Optional[bool]:
     for source in ("psets", "type_psets"):
         for set_name, props in (rec.get(source) or {}).items():
-            if set_name.endswith("Common") and "IsExternal" in props:
+            if (set_name.endswith("Common") or set_name == "IFC5") and "IsExternal" in props:
                 v = props["IsExternal"]
                 return bool(v) if isinstance(v, bool) else str(v).lower() in ("true", "1", ".t.")
     return None

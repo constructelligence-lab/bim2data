@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **IFC5 (IFCX) in and out.** Read `.ifcx` files with layer composition (local imports, `--layer` overlays, `null`
+  deletes, `inherits` for types), USD meshes measured for volume/area/footprint, and the same tables as IFC4.
+  `--to ifcx` writes an IFC model as IFCX (spatial tree, assemblies, types, psets, materials, colours, meshes; ids are
+  GlobalIds expanded to UUIDs). `set`/`apply` on an `.ifcx` write an overlay layer. Round trip IFC4 -> IFCX -> tables
+  shows no diff on the samples. Python: `bim2data.ifcx.read_ifcx`, `write_ifcx`, `write_overlay`.
+
 - **Write-back to IFC.** `bim2data set` (filters + values) and `bim2data apply` (an edited Elements sheet or CSV, or
   `id,set,name,value` rows) write property and attribute edits into a NEW IFC file; the source is never changed. Only
   values that differ are written (an untouched export changes nothing), types are kept, type-only properties become

@@ -1,6 +1,6 @@
 ---
 name: bim2data
-description: Use when the user has a building model or CAD drawing (.ifc, .ifczip, .dxf, .dwg) and wants to know what is in it, count or measure elements (quantity take-off), check data quality or IDS requirements, price it, compare two versions, export it to Excel/CSV/SQLite/GLB, or fill in or change properties such as FireRating, IsExternal or Name. Also when they mention IFC to Excel, BIM data extraction, model QC, or a Revit model (which must be exported to IFC first).
+description: Use when the user has a building model or CAD drawing (.ifc, .ifczip, IFC5 .ifcx, .dxf, .dwg) and wants to know what is in it, count or measure elements (quantity take-off), check data quality or IDS requirements, price it, compare two versions, export it to Excel/CSV/SQLite/GLB, or fill in or change properties such as FireRating, IsExternal or Name. Also when they mention IFC to Excel, BIM data extraction, model QC, or a Revit model (which must be exported to IFC first).
 ---
 
 # Working with IFC, DXF and DWG files through bim2data
@@ -23,9 +23,12 @@ git+https://github.com/constructelligence-lab/bim2data bim2data ...` if it is no
 | What changed between versions | `diff_files` | `bim2data diff OLD NEW -o changes/` |
 | Change or fill in properties | `set_properties` | `bim2data set FILE --where ... --value ...` or `bim2data apply FILE edited.xlsx` |
 | Files for Excel, Power BI, Blender | `convert_file` | `bim2data convert FILE` |
+| IFC5 (IFCX) | any tool reads `.ifcx` | `bim2data convert FILE.ifcx --layer overlay.ifcx`, `convert FILE.ifc --to ifcx` |
 
 ## Rules that keep answers right
 
+- **IFC5 (.ifcx) is an alpha format.** Overlays stack with `--layer` (later wins); editing an .ifcx writes a small
+  overlay layer that imports the original.
 - **Revit files (.rvt/.rfa) cannot be read.** Ask the user to export IFC (IFC4 Reference View, with base
   quantities ticked). Do not hunt for workarounds.
 - **DWG needs a converter.** If `bim2data doctor` shows neither ODA File Converter nor LibreDWG, ask the user to

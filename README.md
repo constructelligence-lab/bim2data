@@ -19,7 +19,7 @@ BCF issues and a one-page HTML report. Revit users export IFC first (see [Revit 
 <p align="center">
   <a href="https://github.com/constructelligence-lab/bim2data/actions/workflows/test.yml"><img alt="CI" src="https://github.com/constructelligence-lab/bim2data/actions/workflows/test.yml/badge.svg"></a>
   <img alt="Input: IFC, DXF, DWG" src="https://img.shields.io/badge/input-IFC%20%C2%B7%20DXF%20%C2%B7%20DWG-0071e3?style=flat-square">
-  <img alt="IFC 2x3, 4, 4.3" src="https://img.shields.io/badge/IFC-2x3%20%C2%B7%204%20%C2%B7%204.3-0071e3?style=flat-square">
+  <img alt="IFC 2x3, 4, 4.3, IFC5 (IFCX)" src="https://img.shields.io/badge/IFC-2x3%20%C2%B7%204%20%C2%B7%204.3%20%C2%B7%20IFC5-0071e3?style=flat-square">
   <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9%2B-1d1d1f?style=flat-square">
   <img alt="MCP server" src="https://img.shields.io/badge/MCP-11%20tools-6d4aff?style=flat-square">
   <img alt="Offline" src="https://img.shields.io/badge/runs-offline-34c759?style=flat-square">
@@ -86,6 +86,7 @@ MIT licence. Runs offline on Windows, macOS and Linux. Reads IFC2x3, IFC4 and IF
 - [Project rules](#project-rules)
 - [Compare two versions](#compare-two-versions)
 - [Edit properties and write them back to IFC](#edit-properties-and-write-them-back-to-ifc)
+- [IFC5 (IFCX): read, write and edit as layers](#ifc5-ifcx-read-write-and-edit-as-layers)
 - [In CI: GitHub Action and Docker](#in-ci-github-action-and-docker)
 - [Query with SQL](#query-with-sql)
 - [Use it from Claude, Cursor or any MCP client](#use-it-from-claude-cursor-or-any-mcp-client)
@@ -384,6 +385,34 @@ IfcOpenShell's schema validation. `--where` matches record fields (`ifc_class`, 
 
 Without writing any files, `bim2data query model.ifc "SELECT ..."` runs SQL straight against a model, and
 `bim2data tables model.ifc` lists what you can query.
+
+## IFC5 (IFCX): read, write and edit as layers
+
+[IFC5](https://github.com/buildingSMART/IFC5-development) is buildingSMART's next format: JSON files (`.ifcx`)
+that stack as layers, where a later layer adds or overrides attributes of the nodes below it. It is an alpha, and
+few tools read it yet. bim2data reads, writes and edits it.
+
+```bash
+bim2data convert model.ifcx                                   # every output, same tables as IFC4
+bim2data convert model.ifcx --layer fire-ratings.ifcx         # stack overlay layers on top (later wins)
+bim2data convert model.ifc --to ifcx                          # IFC2x3/4/4.3 -> IFC5 (IFCX)
+bim2data set model.ifcx --where ifc_class=IfcWall --value Pset_WallCommon.FireRating=2HR
+                                                              # writes model.edited.ifcx: a small layer, not a copy
+```
+
+- **Reading** composes the layers (imports with relative paths are followed, `null` removes a child), walks the
+  spatial tree from `IfcProject`, and fills the same tables as an IFC4 model: classes, storeys, types, materials,
+  properties, and volume, area and footprint measured from the USD meshes. Openings marked invisible are not counted.
+- **Writing** turns an IFC model into one IFCX file: the spatial tree, assemblies, types (as `inherits`), property
+  sets, materials, colours and one triangulated `Body` mesh per element. IFC5 ids are the IFC GlobalIds expanded to
+  UUIDs, so ids match in both directions and `bim2data diff model.ifc model.ifcx` reports no changes.
+- **Editing** an `.ifcx` writes an overlay that imports the original and holds only the changed attributes, the
+  way IFC5 is meant to be edited.
+
+Checked on buildingSMART's IFC5 examples: the Hello Wall volumes match its stated properties, its fire-rating
+overlay stacks, and the Tekla house reads 11,942 elements with the same classes, ids, assemblies and storeys as the
+IFC4 export of the same model. IFC5 property names beyond the 19 core ones are not standardised yet, so bim2data
+keeps full property-set names in its own `bim2data::pset::` attributes alongside the standard `bsi::ifc::prop::` ones.
 
 ## In CI: GitHub Action and Docker
 

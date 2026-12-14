@@ -732,3 +732,94 @@ def test_readme_badge_and_plugin_match_the_code():
     assert mcp_cfg["mcpServers"]["bim2data"]["args"][-1] == "mcp"
     skill = open(os.path.join(root, "plugins", "bim2data", "skills", "bim2data", "SKILL.md"), encoding="utf-8").read()
     assert re.match(r"---\nname: bim2data\ndescription: .{100,}\n---\n", skill)
+
+
+# --- IFC5 / IFCX ------------------------------------------------------------------------------------------------
+
+def _ifcx(path, data, imports=()):
+    path.write_text(json.dumps({"header": {"id": path.name, "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0",
+                                           "author": "test", "timestamp": "2026-01-01"},
+                                "imports": [{"uri": u} for u in imports], "schemas": {}, "data": data}))
+    return str(path)
+
+
+CLS = lambda c: {"bsi::ifc::class": {"code": c}}  # noqa: E731
+U = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222",
+     "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444",
+     "55555555-5555-4555-8555-555555555555"]
+
+
+def test_ifcx_composition_rules(tmp_path):
+    from bim2data.ifcx import guid_to_uuid, read_ifcx, uuid_to_guid
+
+    base = _ifcx(tmp_path / "base.ifcx", [
+        {"path": U[0], "children": {"Site": U[1]}, "attributes": CLS("IfcProject")},
+        {"path": U[1], "children": {"Level_1": U[2]}, "attributes": CLS("IfcSite")},
+        {"path": U[2], "children": {"Wall": U[3], "Door": U[4]},
+         "attributes": {**CLS("IfcBuildingStorey"), "bsi::ifc::prop::Name": "Level 1"}},
+        {"path": U[3], "inherits": {"type": "t1"}, "attributes": {**CLS("IfcWall"), "bsi::ifc::prop::IsExternal": True}},
+        {"path": "t1", "attributes": {**CLS("IfcWall"), "bsi::ifc::prop::TypeName": "WT-200",
+                                      "bsi::ifc::prop::Height": 3.0}},
+        {"path": U[4], "attributes": CLS("IfcDoor")},
+    ])
+    ds = read_ifcx(base, geometry=False)
+    wall = next(r for r in ds.records if r["ifc_class"] == "IfcWall")
+    assert wall["storey"] == "Level 1" and wall["type_name"] == "WT-200"
+    assert wall["psets"]["IFC5"]["IsExternal"] is True and wall["quantities"]["IFC5"]["Height"] == 3.0  # via the type
+    assert wall["id"] == uuid_to_guid(U[3]) and guid_to_uuid(wall["id"]) == U[3]
+    # a later layer overrides a value, removes a child, and is found through the import
+    top = _ifcx(tmp_path / "top.ifcx", [
+        {"path": U[3], "attributes": {"bsi::ifc::prop::IsExternal": False}},
+        {"path": U[2], "children": {"Door": None}},
+    ], imports=["base.ifcx"])
+    ds2 = read_ifcx(top, geometry=False)
+    assert ds2.meta["layers"] == ["base.ifcx", "top.ifcx"]
+    assert [r["ifc_class"] for r in ds2.records] == ["IfcWall"]
+    assert ds2.records[0]["psets"]["IFC5"]["IsExternal"] is False
+
+
+def test_ifcx_round_trip_matches_the_ifc4_model(tmp_path):
+    from bim2data.diff import diff_datasets
+    from bim2data.ifcx import write_ifcx
+
+    for src in ("sample-house.ifc", "sample-house-v2.ifc"):
+        path = os.path.join(os.path.dirname(HOUSE), src)
+        out = tmp_path / (src + "x")
+        res = write_ifcx(path, str(out))
+        assert res["objects"] > 18
+        doc = json.loads(out.read_text())
+        assert doc["header"]["ifcxVersion"] == "ifcx_alpha" and doc["imports"]
+        a, b = read(path), read(str(out))
+        d = diff_datasets(a, b)
+        assert d.meta["modified"] == d.meta["added"] == d.meta["removed"] == 0, d.records[:3]
+        assert a.tables["quantities"] == b.tables["quantities"]
+        assert [(q["check"], q["failing"]) for q in a.tables["qc_summary"]] == \
+               [(q["check"], q["failing"]) for q in b.tables["qc_summary"]]
+
+
+def test_ifcx_edits_become_a_layer(tmp_path):
+    from bim2data.cli import main
+    from bim2data.ifcx import write_ifcx
+
+    base = tmp_path / "house.ifcx"
+    write_ifcx(HOUSE, str(base))
+    before = base.read_bytes()
+    out = tmp_path / "rated.ifcx"
+    assert main(["set", str(base), "--where", "ifc_class=IfcWall", "--where", "Pset_WallCommon.IsExternal=true",
+                 "--value", "Pset_WallCommon.FireRating=2HR", "-o", str(out)]) == 0
+    assert base.read_bytes() == before
+    layer = json.loads(out.read_text())
+    assert layer["imports"] == [{"uri": "house.ifcx"}] and 0 < len(layer["data"]) < 20
+    walls = [r for r in read(str(out), geometry=False).records if r["ifc_class"] == "IfcWall"]
+    ext = [w for w in walls if w["psets"]["Pset_WallCommon"].get("IsExternal")]
+    assert ext and all(w["psets"]["Pset_WallCommon"]["FireRating"] == "2HR" for w in ext)
+
+
+def test_convert_to_ifcx_and_layer_flag(tmp_path):
+    res = convert(HOUSE, out_dir=str(tmp_path / "o"), formats=["ifcx"])
+    out = [f for f in res.files if f.endswith(".ifcx")]
+    assert out and read(out[0], geometry=False).meta["element_count"] == 18
+    over = _ifcx(tmp_path / "o" / "extra.ifcx", [{"path": None or __import__("bim2data.ifcx", fromlist=["x"]).guid_to_uuid(
+        _wall()["id"]), "attributes": {"bim2data::pset::Pset_WallCommon::FireRating": "4HR"}}])
+    w = next(r for r in read(out[0], geometry=False, layers=[over]).records if r["name"] == "W001")
+    assert w["psets"]["Pset_WallCommon"]["FireRating"] == "4HR"
