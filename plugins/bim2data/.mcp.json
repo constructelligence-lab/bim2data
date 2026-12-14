@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "bim2data": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/constructelligence-lab/bim2data", "bim2data", "mcp"]
+    }
+  }
+}

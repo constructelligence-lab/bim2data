@@ -241,7 +241,7 @@ def test_mcp(samples):
     ])
     assert len(replies) == 5  # the notification gets no reply
     assert replies[0]["result"]["serverInfo"]["name"] == "bim2data"
-    assert len(replies[1]["result"]["tools"]) == 10
+    assert len(replies[1]["result"]["tools"]) == 11
     rows = replies[2]["result"]["structuredContent"]["rows"]
     assert {r["masterformat"] for r in rows} >= {"03", "04", "08", "09"}
     assert replies[3]["result"]["isError"] is True
@@ -575,7 +575,8 @@ def test_demo_runs_on_bundled_samples(tmp_path, capsys):
     out = tmp_path / "demo"
     assert main(["demo", "-o", str(out)]) == 0
     for rel in ("house/sample-house.report.html", "house/sample-house.xlsx", "house/sample-house.glb",
-                "plan/sample-plan.svg", "diff/diff.glb", "diff/changes.csv"):
+                "plan/sample-plan.svg", "diff/diff.glb", "diff/changes.csv", "edit/sample-house.rated.ifc",
+                "edit/changes.csv"):
         assert (out / rel).exists(), rel
     text = capsys.readouterr().out
     assert "1 added · 1 removed · 2 modified" in text
@@ -590,3 +591,144 @@ def test_demo_paths_across_windows_drives(monkeypatch):
 
     monkeypatch.setattr(cli.os.path, "relpath", other_drive)
     assert cli._shown("C:/out/demo") == "C:/out/demo"
+
+
+# --- writing properties back to IFC ------------------------------------------------------------------------
+
+HOUSE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "sample-house.ifc")
+
+
+def _wall(path=HOUSE, name="W001"):
+    return next(r for r in read(path, geometry=False).records if r["name"] == name)
+
+
+def test_apply_edits_writes_a_new_file_and_leaves_the_source(tmp_path):
+    from bim2data.edit import apply_edits
+
+    before = open(HOUSE, "rb").read()
+    w = _wall()["id"]
+    out = tmp_path / "edited.ifc"
+    res = apply_edits(HOUSE, [
+        {"id": w, "set": "Pset_WallCommon", "name": "FireRating", "value": "2HR"},
+        {"id": w, "set": "Pset_WallCommon", "name": "LoadBearing", "value": "false"},
+        {"id": w, "set": "Pset_WallCommon", "name": "IsExternal", "value": True},  # already true
+        {"id": w, "set": "Pset_Custom", "name": "Inspected", "value": "true"},
+        {"id": w, "set": None, "name": "Name", "value": "W001-A"},
+        {"id": w, "set": "Qto_WallBaseQuantities", "name": "Length", "value": "3"},
+        {"id": "no-such-guid", "set": "Pset_WallCommon", "name": "FireRating", "value": "x"},
+    ], out_path=str(out))
+    assert open(HOUSE, "rb").read() == before
+    assert res["changed"] == 4 and res["unchanged"] == 1 and len(res["problems"]) == 2
+    assert {c["how"] for c in res["changes"]} == {"updated", "added", "attribute"}
+    w2 = _wall(str(out), "W001-A")
+    assert w2["psets"]["Pset_WallCommon"] == {"IsExternal": True, "FireRating": "2HR", "LoadBearing": False}
+    assert w2["psets"]["Pset_Custom"] == {"Inspected": True}
+
+
+def test_apply_refuses_to_overwrite(tmp_path):
+    from bim2data.edit import EditError, apply_edits
+
+    edit = [{"id": _wall()["id"], "set": "Pset_WallCommon", "name": "FireRating", "value": "2HR"}]
+    with pytest.raises(EditError):
+        apply_edits(HOUSE, edit, out_path=HOUSE)
+    out = tmp_path / "x.ifc"
+    out.write_text("keep")
+    with pytest.raises(EditError):
+        apply_edits(HOUSE, edit, out_path=str(out))
+    assert out.read_text() == "keep"
+
+
+def test_untouched_round_trip_changes_nothing(tmp_path):
+    from bim2data.edit import apply_table
+
+    convert(HOUSE, out_dir=str(tmp_path / "o"), formats=["xlsx", "csv"])
+    for name in ("sample-house.xlsx", "sample-house.elements.csv", "sample-house.properties.csv"):
+        res = apply_table(HOUSE, str(tmp_path / "o" / name), dry_run=True)
+        assert res["changed"] == 0 and not res["problems"], (name, res["changes"][:3], res["problems"][:3])
+
+
+def test_round_trip_through_excel(tmp_path):
+    from openpyxl import load_workbook
+
+    from bim2data.cli import main
+
+    convert(HOUSE, out_dir=str(tmp_path / "o"), formats=["xlsx"])
+    book = tmp_path / "o" / "sample-house.xlsx"
+    wb = load_workbook(book)
+    ws = wb["Elements"]
+    head = [c.value for c in ws[1]]
+    row = next(r for r in ws.iter_rows(min_row=2) if r[head.index("name")].value == "W001")
+    row[head.index("Pset_WallCommon.FireRating")].value = "90 min"
+    wb.save(book)
+    out = tmp_path / "edited.ifc"
+    assert main(["apply", HOUSE, str(book), "-o", str(out)]) == 0
+    assert _wall(str(out))["psets"]["Pset_WallCommon"]["FireRating"] == "90 min"
+
+
+def test_set_command_with_filters(tmp_path, capsys):
+    from bim2data.cli import main
+
+    out = tmp_path / "fr.ifc"
+    assert main(["set", HOUSE, "--where", "ifc_class=IfcWall", "--where", "Pset_WallCommon.IsExternal=true",
+                 "--value", "Pset_WallCommon.FireRating=2HR", "-o", str(out)]) == 0
+    recs = read(str(out), geometry=False).records
+    external = [r for r in recs if r["ifc_class"] == "IfcWall" and r["psets"].get("Pset_WallCommon", {}).get("IsExternal")]
+    assert external and all(r["psets"]["Pset_WallCommon"]["FireRating"] == "2HR" for r in external)
+    inner = [r for r in recs if r["ifc_class"] == "IfcWall" and r not in external]
+    assert all(r["psets"].get("Pset_WallCommon", {}).get("FireRating") != "2HR" for r in inner)
+    assert main(["set", HOUSE, "--where", "ifc_class=IfcBeam", "--value", "Tag=x", "--dry-run"]) == 1
+
+
+def test_mcp_set_properties_previews_by_default(tmp_path):
+    from bim2data.mcp import handle
+
+    out = tmp_path / "m.ifc"
+    args = {"path": HOUSE, "where": {"ifc_class": "IfcWall", "Pset_WallCommon.IsExternal": True},
+            "values": {"Pset_WallCommon.FireRating": "2HR"}, "out_path": str(out)}
+    r = handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "set_properties", "arguments": args}})
+    sc = r["result"]["structuredContent"]
+    assert sc["dry_run"] and sc["changed"] > 0 and not out.exists()
+    r = handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": "set_properties", "arguments": {**args, "dry_run": False}}})
+    assert r["result"]["structuredContent"]["out_path"] == str(out) and out.exists()
+
+
+def test_mcp_prompts():
+    from bim2data.mcp import handle
+
+    names = [p["name"] for p in handle({"jsonrpc": "2.0", "id": 1, "method": "prompts/list"})["result"]["prompts"]]
+    assert names == ["audit_model", "takeoff_report", "compare_versions", "fill_properties"]
+    r = handle({"jsonrpc": "2.0", "id": 2, "method": "prompts/get",
+                "params": {"name": "takeoff_report", "arguments": {"path": "/m.ifc"}}})
+    assert "/m.ifc" in r["result"]["messages"][0]["content"]["text"]
+    assert "error" in handle({"jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": {"name": "takeoff_report"}})
+
+
+def test_query_cli(capsys):
+    from bim2data.cli import main
+
+    assert main(["query", HOUSE, "SELECT COUNT(*) AS n FROM elements WHERE ifc_class='IfcWall'", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["rows"][0]["n"] == 11
+    assert main(["query", HOUSE, "DELETE FROM elements"]) == 2
+
+
+def test_readme_badge_and_plugin_match_the_code():
+    import re
+
+    from bim2data import __version__
+    from bim2data.mcp import PROMPTS, TOOLS
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    readme = open(os.path.join(root, "README.md"), encoding="utf-8").read()
+    assert f"MCP-{len(TOOLS)}%20tools" in readme
+    for name, *_ in TOOLS:
+        assert f"`{name}`" in readme, name
+    for name, *_ in PROMPTS:
+        assert f"`{name}`" in readme, name
+    plugin = json.load(open(os.path.join(root, "plugins", "bim2data", ".claude-plugin", "plugin.json")))
+    market = json.load(open(os.path.join(root, ".claude-plugin", "marketplace.json")))
+    assert plugin["version"] == market["plugins"][0]["version"] == __version__
+    mcp_cfg = json.load(open(os.path.join(root, "plugins", "bim2data", ".mcp.json")))
+    assert mcp_cfg["mcpServers"]["bim2data"]["args"][-1] == "mcp"
+    skill = open(os.path.join(root, "plugins", "bim2data", "skills", "bim2data", "SKILL.md"), encoding="utf-8").read()
+    assert re.match(r"---\nname: bim2data\ndescription: .{100,}\n---\n", skill)

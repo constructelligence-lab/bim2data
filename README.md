@@ -21,7 +21,7 @@ BCF issues and a one-page HTML report. Revit users export IFC first (see [Revit 
   <img alt="Input: IFC, DXF, DWG" src="https://img.shields.io/badge/input-IFC%20%C2%B7%20DXF%20%C2%B7%20DWG-0071e3?style=flat-square">
   <img alt="IFC 2x3, 4, 4.3" src="https://img.shields.io/badge/IFC-2x3%20%C2%B7%204%20%C2%B7%204.3-0071e3?style=flat-square">
   <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9%2B-1d1d1f?style=flat-square">
-  <img alt="MCP server" src="https://img.shields.io/badge/MCP-10%20tools-6d4aff?style=flat-square">
+  <img alt="MCP server" src="https://img.shields.io/badge/MCP-11%20tools-6d4aff?style=flat-square">
   <img alt="Offline" src="https://img.shields.io/badge/runs-offline-34c759?style=flat-square">
   <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-6e6e73?style=flat-square">
 </p>
@@ -58,8 +58,9 @@ It also does the work that usually comes after conversion:
 - **Data-quality checks**, your own **project rules** (YAML) and **buildingSMART IDS** validation, with a
   `--fail-on` CI gate, a GitHub Action and BCF export for Solibri, BIMcollab, Revit and Bonsai.
 - **Model diff**: what was added, removed, moved or changed between two versions, with a colour-coded 3D diff.
-- **SQL** over any model, a **Python API**, and an **MCP server** so Claude, Cursor or any MCP client can
-  inspect, query, take off, price and diff models on your machine.
+- **Write-back**: set or fill in properties by filter, or apply edits made in Excel, into a new IFC file.
+- **SQL** over any model, a **Python API**, and an **MCP server** (plus a Claude Code plugin) so Claude, Cursor or
+  any MCP client can inspect, query, take off, price, diff and edit models on your machine.
 
 MIT licence. Runs offline on Windows, macOS and Linux. Reads IFC2x3, IFC4 and IFC4.3 (bridges, roads, rail).
 
@@ -84,6 +85,7 @@ MIT licence. Runs offline on Windows, macOS and Linux. Reads IFC2x3, IFC4 and IF
 - [Data-quality checks](#data-quality-checks)
 - [Project rules](#project-rules)
 - [Compare two versions](#compare-two-versions)
+- [Edit properties and write them back to IFC](#edit-properties-and-write-them-back-to-ifc)
 - [In CI: GitHub Action and Docker](#in-ci-github-action-and-docker)
 - [Query with SQL](#query-with-sql)
 - [Use it from Claude, Cursor or any MCP client](#use-it-from-claude-cursor-or-any-mcp-client)
@@ -125,6 +127,9 @@ element, named by GlobalId, with IFC colours.
 **How do I compare two versions of a BIM model?** `bim2data diff v1.ifc v2.ifc -o changes/`.
 
 **How do I check an IFC model against an IDS file?** `bim2data ids model.ifc requirements.ids`.
+
+**How do I write Excel edits back into an IFC model?** `bim2data apply model.ifc edited.xlsx -o new.ifc`, or set
+values by filter with `bim2data set`. See [Edit properties](#edit-properties-and-write-them-back-to-ifc).
 
 **How do I let an AI assistant read my BIM model?** Run `bim2data mcp` as an MCP server. See
 [Use it from Claude, Cursor or any MCP client](#use-it-from-claude-cursor-or-any-mcp-client).
@@ -173,6 +178,9 @@ bim2data ids model.ifc requirements.ids         # buildingSMART IDS check
 bim2data qc model.ifc --fail-on error           # exit 1 if any error-level check fails
 bim2data qc model.ifc --rules rules.yaml --bcf issues.bcf
 bim2data diff model-v1.ifc model-v2.ifc -o changes/
+bim2data query model.ifc "SELECT ifc_class, COUNT(*) FROM elements GROUP BY 1"
+bim2data set model.ifc --where ifc_class=IfcDoor --value Pset_DoorCommon.FireRating=FD30 --dry-run
+bim2data apply model.ifc edited.xlsx -o model-edited.ifc   # write Excel edits back to a new IFC
 bim2data doctor                                 # what is installed, DWG converter status
 bim2data mcp                                    # run the MCP server over stdio
 ```
@@ -352,6 +360,31 @@ and `diff.xlsx`. For IFC it also writes `diff.glb`, one model coloured by change
 modified orange, removed red, unchanged translucent grey), and `changes.bcf`. If under 20% of ids
 match, it warns that the files may not be versions of one model.
 
+## Edit properties and write them back to IFC
+
+bim2data can also change a model. It writes a **new** IFC file and never touches the original.
+
+```bash
+# every external wall gets a fire rating
+bim2data set model.ifc --where ifc_class=IfcWall --where Pset_WallCommon.IsExternal=true \
+    --value Pset_WallCommon.FireRating=2HR -o model-rated.ifc
+
+# or round-trip through Excel: convert, edit cells in the Elements sheet, apply
+bim2data convert model.ifc --to xlsx
+bim2data apply model.ifc model.ifc.bim2data/model.xlsx --dry-run     # list the changes
+bim2data apply model.ifc model.ifc.bim2data/model.xlsx -o model-edited.ifc
+```
+
+Only cells that differ from the model become edits, so an untouched workbook changes nothing. A CSV of
+`id,set,name,value` rows works too. Values keep their type (a boolean stays a boolean), properties that are new
+are added, and a property the element only inherits from its type becomes an occurrence override (the change log
+says so). Quantity sets (`Qto_*`) are measured from the geometry and are not editable. Edited files pass
+IfcOpenShell's schema validation. `--where` matches record fields (`ifc_class`, `storey`, `location`, `type_name`,
+`masterformat`...) or any `Pset.Property` column; `*` means "has a value" and an empty value means "has none".
+
+Without writing any files, `bim2data query model.ifc "SELECT ..."` runs SQL straight against a model, and
+`bim2data tables model.ifc` lists what you can query.
+
 ## In CI: GitHub Action and Docker
 
 Gate pull requests on model quality:
@@ -396,29 +429,49 @@ It works with `sqlite3`, DuckDB, DBeaver, Excel's ODBC driver and pandas.
 
 ## Use it from Claude, Cursor or any MCP client
 
-`bim2data mcp` is an MCP server over stdio. It opens no port and makes no network connections.
+`bim2data mcp` is an MCP server over stdio. It opens no port and makes no network connections; it reads the files
+the assistant names, on your machine. Install it in one step:
+
+[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=bim2data&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJnaXQraHR0cHM6Ly9naXRodWIuY29tL2NvbnN0cnVjdGVsbGlnZW5jZS1sYWIvYmltMmRhdGEiLCJiaW0yZGF0YSIsIm1jcCJdfQ==)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_bim2data-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect/mcp/install?name=bim2data&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22git%2Bhttps%3A%2F%2Fgithub.com%2Fconstructelligence-lab%2Fbim2data%22%2C%22bim2data%22%2C%22mcp%22%5D%7D)
 
 ```bash
-claude mcp add bim2data -- bim2data mcp        # Claude Code
+# Claude Code: the plugin adds the MCP server and a skill that teaches Claude the units, sources and editing rules
+/plugin marketplace add constructelligence-lab/bim2data
+/plugin install bim2data@bim2data
+
+# or just the server
+claude mcp add bim2data -- uvx --from git+https://github.com/constructelligence-lab/bim2data bim2data mcp
 ```
+
+For Claude Desktop or any other client, add this to its MCP settings (with bim2data installed, `"command": "bim2data",
+"args": ["mcp"]` works too):
 
 ```json
-{ "mcpServers": { "bim2data": { "command": "bim2data", "args": ["mcp"] } } }
+{ "mcpServers": { "bim2data": { "command": "uvx",
+  "args": ["--from", "git+https://github.com/constructelligence-lab/bim2data", "bim2data", "mcp"] } } }
 ```
-
-The second snippet goes in the MCP settings of Claude Desktop, Cursor or VS Code.
 
 | Tool | Ask it things like |
 | --- | --- |
 | `inspect_file` | "What's in this model?" "What units is this drawing in?" |
 | `query_elements` | "List the 60-minute doors" "Which walls on level 2 are external?" |
 | `quantity_takeoff` | "Concrete volume by storey" "Block counts by layer" |
+| `get_schedule` | "Give me the door schedule" "Room areas by storey" |
+| `estimate_cost` | "Price this model with our rates file" |
 | `qc_report` | "Is this model fit to price from?" "Check it against our rules file" |
 | `describe_tables` / `sql_query` | Anything else, as a read-only SELECT |
 | `diff_files` | "What changed between the tender model and this one?" |
-| `convert_file` | "Give me the Excel for this" (the only tool that writes files) |
+| `set_properties` | "Set FireRating 2HR on every external wall" "Fill in the missing door marks" (previews first, writes a new IFC) |
+| `convert_file` | "Give me the Excel for this" |
 
-[AGENTS.md](https://github.com/constructelligence-lab/bim2data/blob/main/AGENTS.md) has instructions for AI agents and coding assistants using bim2data.
+Prompts (slash commands in Claude Code and Claude Desktop): `audit_model`, `takeoff_report`, `compare_versions` and
+`fill_properties`. Only `set_properties` (after a preview) and `convert_file` write files, and neither overwrites
+the model.
+
+[AGENTS.md](https://github.com/constructelligence-lab/bim2data/blob/main/AGENTS.md) and the
+[bim2data skill](https://github.com/constructelligence-lab/bim2data/blob/main/plugins/bim2data/skills/bim2data/SKILL.md)
+have instructions for AI agents and coding assistants (Claude Code, Codex, Cursor, Copilot) using bim2data.
 
 ## Floor plans as pictures: label and detect
 

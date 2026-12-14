@@ -9,8 +9,11 @@ from .github/workflows/pages.yml.
 
 from __future__ import annotations
 
+import base64
 import html
+import json
 import os
+import urllib.parse
 import shutil
 import sys
 
@@ -22,6 +25,11 @@ from bim2data.cli import main as bim2data_main  # noqa: E402
 
 REPO = "https://github.com/constructelligence-lab/bim2data"
 SITE = "https://constructelligence-lab.github.io/bim2data/"
+MCP = {"command": "uvx", "args": ["--from", "git+https://github.com/constructelligence-lab/bim2data", "bim2data", "mcp"]}
+CURSOR = ("https://cursor.com/en/install-mcp?name=bim2data&config="
+          + base64.b64encode(json.dumps(MCP, separators=(",", ":")).encode()).decode())
+VSCODE = ("https://vscode.dev/redirect/mcp/install?name=bim2data&config="
+          + urllib.parse.quote(json.dumps({"type": "stdio", **MCP}, separators=(",", ":")), safe=""))
 
 DOWNLOADS = [
     ("Inputs", [
@@ -48,6 +56,10 @@ DOWNLOADS = [
         ("diff/changes.csv", "Changes CSV", ""),
         ("diff/diff.glb", "Colour-coded 3D diff", ""),
         ("diff/changes.bcf", "Changes as BCF", ""),
+    ]),
+    ("From the property edit", [
+        ("edit/sample-house.rated.ifc", "The edited IFC model", "FireRating 2HR on every external wall, written to a new file"),
+        ("edit/changes.csv", "Change log CSV", "element, property, old and new value"),
     ]),
     ("From the DXF plan", [
         ("plan/sample-plan.xlsx", "Excel workbook", "entities, layers, blocks and text"),
@@ -138,6 +150,7 @@ def build(out: str) -> None:
 <title>bim2data live demo: IFC to Excel, take-off, QC and model diff</title>
 <meta name="description" content="{desc}">
 <link rel="canonical" href="{SITE}">
+<link rel="alternate" type="text/plain" title="llms.txt" href="{SITE}llms.txt">
 <meta property="og:title" content="bim2data: IFC, DXF and DWG to Excel, CSV, SQLite and 3D">
 <meta property="og:description" content="{desc}">
 <meta property="og:image" content="{SITE}social-preview.png">
@@ -186,6 +199,19 @@ rules), the take-off, schedules and the cost estimate. <a href="demo/house/sampl
 <p class="sub">DXF and DWG drawings become tables of entities, layers, blocks and text, plus this SVG.</p>
 <div class="plan"><img src="demo/plan/sample-plan.svg" alt="SVG floor plan written by bim2data from the sample DXF" loading="lazy"></div>
 
+<h2>Use it from Claude, Cursor or VS Code</h2>
+<p class="sub">bim2data is also an MCP server with 11 tools and 4 prompts, so an AI assistant can inspect, query, take off,
+check, price, compare and edit models on your machine. Edits go to a new IFC file, after a preview.</p>
+<div class="cta" style="margin:0 0 16px"><a class="btn primary" href="{CURSOR}">Install in Cursor</a>
+<a class="btn" href="{VSCODE}">Install in VS Code</a>
+<a class="btn" href="{REPO}#use-it-from-claude-cursor-or-any-mcp-client">Claude Desktop and others</a></div>
+<pre><code># Claude Code: the MCP server plus a skill with the units, sources and editing rules
+/plugin marketplace add constructelligence-lab/bim2data
+/plugin install bim2data@bim2data</code></pre>
+<p class="sub">Then ask: “What's in this model?” · “Concrete volume by storey” · “Set FireRating 2HR on every external
+wall” · “What changed between the tender model and this one?” Instructions for agents: <a href="llms.txt">llms.txt</a>,
+<a href="llms-full.txt">llms-full.txt</a>.</p>
+
 <h2>Download every output</h2>
 <p class="sub">The real files, as bim2data wrote them. Open the workbook in Excel, or the database in any SQLite tool.</p>
 <div class="dl">{''.join(groups)}</div>
@@ -200,6 +226,19 @@ Sample models are synthetic, built by <code>examples/make_samples.py</code>; the
 """
     with open(os.path.join(out, "index.html"), "w", encoding="utf-8") as f:
         f.write(page)
+    # For AI agents and crawlers: the repo's llms.txt with absolute links, and a full version with the agent docs.
+    raw = f"https://github.com/constructelligence-lab/bim2data/blob/main/"
+    llms = open(os.path.join(ROOT, "llms.txt"), encoding="utf-8").read()
+    for rel in ("README.md", "AGENTS.md", "CHANGELOG.md"):
+        llms = llms.replace(f"]({rel})", f"]({raw}{rel})")
+    llms = llms.replace("](examples)", f"]({raw}examples)")
+    llms = llms.replace("Agent skill: plugins/", f"Agent skill: {raw}plugins/")
+    with open(os.path.join(out, "llms.txt"), "w", encoding="utf-8") as f:
+        f.write(llms)
+    with open(os.path.join(out, "llms-full.txt"), "w", encoding="utf-8") as f:
+        f.write(llms.rstrip() + "\n\n")
+        for rel in ("AGENTS.md", "plugins/bim2data/skills/bim2data/SKILL.md"):
+            f.write(f"\n---\n\n<!-- {rel} -->\n\n" + open(os.path.join(ROOT, rel), encoding="utf-8").read().rstrip() + "\n")
     with open(os.path.join(out, "robots.txt"), "w") as f:
         f.write(f"User-agent: *\nAllow: /\nSitemap: {SITE}sitemap.xml\n")
     with open(os.path.join(out, "sitemap.xml"), "w") as f:

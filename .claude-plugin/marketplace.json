@@ -1,0 +1,19 @@
+{
+  "name": "bim2data",
+  "owner": {
+    "name": "Constructelligence",
+    "url": "https://constructelligence.co"
+  },
+  "metadata": {
+    "description": "Read, check, take off, price, compare and edit IFC, DXF and DWG files from Claude Code, offline.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "bim2data",
+      "source": "./plugins/bim2data",
+      "description": "IFC, DXF and DWG for Claude: inspect models, query with SQL, quantity take-off, QC and IDS checks, cost estimates, model diff, and property edits written to a new IFC file. Runs on your machine; nothing is uploaded.",
+      "version": "0.1.0"
+    }
+  ]
+}

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Write-back to IFC.** `bim2data set` (filters + values) and `bim2data apply` (an edited Elements sheet or CSV, or
+  `id,set,name,value` rows) write property and attribute edits into a NEW IFC file; the source is never changed. Only
+  values that differ are written (an untouched export changes nothing), types are kept, type-only properties become
+  occurrence overrides, shared property sets are unshared first, Qto_* sets are refused. Output passes IfcOpenShell
+  schema validation. Python: `bim2data.edit.apply_edits`, `apply_table`, `select`, `edits_for`.
+- MCP: `set_properties` tool (previews by default; 11 tools) and four prompts: `audit_model`, `takeoff_report`,
+  `compare_versions`, `fill_properties`. Server instructions updated.
+- `bim2data query FILE "SELECT ..."` and `bim2data tables FILE`: SQL over a model without writing files.
+- Claude Code plugin and marketplace (`/plugin marketplace add constructelligence-lab/bim2data`) with the MCP
+  server and a `bim2data` skill; one-click install links for Cursor and VS Code in the README and on the site.
+- The demo also sets FireRating on the external walls (edit/ in its output); the site serves llms.txt and
+  llms-full.txt for AI agents.
+
 - `demo`: runs convert, project rules, a price book and diff on sample models bundled in the package, so the tool
   can be tried without a model (`bim2data demo --open`). The wheel now carries `bim2data/samples/`; a test keeps them
   byte-identical to `examples/`.

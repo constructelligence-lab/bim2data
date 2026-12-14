@@ -7,9 +7,11 @@ clients that work with building models and drawings through bim2data.
 
 - **The bim2data MCP server is connected** (`bim2data mcp`): call `inspect_file` first, then
   `query_elements`, `quantity_takeoff`, `qc_report`, `describe_tables` + `sql_query`, or `diff_files`.
-  Only `convert_file` writes to disk.
-- **You have a shell**: `bim2data info <file> --json` for a summary, then
-  `bim2data convert <file> --to sqlite` and query the SQLite file. Add `--json` to any command for
+  `set_properties` edits an IFC model into a new file (preview first, the default); `convert_file` writes
+  Excel/CSV/SQLite/GLB outputs. Nothing else writes to disk. The server also offers four prompts:
+  `audit_model`, `takeoff_report`, `compare_versions`, `fill_properties`.
+- **You have a shell**: `bim2data info <file> --json` for a summary, `bim2data tables <file>`, then
+  `bim2data query <file> "SELECT ..."` (no files written). Add `--json` to any command for
   machine-readable output.
 - **You are writing Python**: `from bim2data import read`. `read(path)` returns `records`, `tables`
   (`quantities`, `classes`, `layers`, `blocks`, `text`, `qc_summary`, `qc_issues`), `meta` and `warnings`.
@@ -33,7 +35,19 @@ clients that work with building models and drawings through bim2data.
   bridges, roads and railways. `storey` is null outside buildings.
 - **Never overwrite.** `convert` refuses an existing output folder. Pass `--force` only when the user asked for it.
 
+## Editing a model
+
+`bim2data set model.ifc --where ifc_class=IfcWall --where Pset_WallCommon.IsExternal=true --value
+Pset_WallCommon.FireRating=2HR` (or the `set_properties` tool) writes `model.edited.ifc`; add `--dry-run` to preview.
+`bim2data apply model.ifc edited.xlsx` writes back the cells a person changed in the Elements sheet that `convert`
+produced (or a CSV of `id,set,name,value`). The source is never overwritten. Quantity sets (`Qto_*`) cannot be
+edited. A property that only exists on the element's type becomes an occurrence override, and the change log says so.
+Always show the user the change list before writing.
+
 ## Useful queries (SQLite output)
+
+Booleans in `properties.value` are 1 and 0.
+
 
 ```sql
 SELECT masterformat, masterformat_title, COUNT(*) n,

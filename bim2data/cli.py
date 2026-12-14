@@ -1,4 +1,4 @@
-"""Command line: bim2data demo | convert | info | qc | takeoff | ids | estimate | diff | label | detect | doctor | mcp."""
+"""Command line: bim2data demo | convert | apply | set | query | tables | info | qc | takeoff | ids | estimate | diff | label | detect | doctor | mcp."""
 
 from __future__ import annotations
 
@@ -294,6 +294,20 @@ def cmd_demo(a) -> int:
         sys.stdout = stdout
     print("✓ compare it with the changed version → " + _shown(os.path.join(out, "diff")))
     print("  " + (captured.getvalue().splitlines() or [""])[0])
+
+    from . import writers as W
+    from .core import read
+    from .edit import apply_edits, edits_for
+
+    edit_dir = os.path.join(out, "edit")
+    os.makedirs(edit_dir, exist_ok=True)
+    where, values = {"ifc_class": "IfcWall", "Pset_WallCommon.IsExternal": True}, {"Pset_WallCommon.FireRating": "2HR"}
+    edits = edits_for(read(house, geometry=False, svg=False, qc=False).records, where, values)
+    res = apply_edits(house, edits, out_path=os.path.join(edit_dir, "sample-house.rated.ifc"), force=True)
+    W.write_csv_rows([{k: v for k, v in c.items()} for c in res["changes"]] or [{"id": None}],
+                     os.path.join(edit_dir, "changes.csv"))
+    print(f"✓ set FireRating 2HR on every external wall → {_shown(edit_dir)}")
+    print(f"  {res['changed']} value(s) changed in a new IFC file; the sample model is untouched")
     report = os.path.join(out, "house", "sample-house.report.html")
     print(f"\nOpen the report:   {report}")
     print(f"Open the workbook: {os.path.join(out, 'house', 'sample-house.xlsx')}")
@@ -303,6 +317,108 @@ def cmd_demo(a) -> int:
 
         webbrowser.open("file://" + report)
     return rc
+
+
+def _kv(pairs, what):
+    out = {}
+    for p in pairs or []:
+        if "=" not in p:
+            raise SystemExit(f"{what} must look like KEY=VALUE, got {p!r}")
+        k, v = p.split("=", 1)
+        out[k.strip()] = v
+    return out
+
+
+def _print_changes(res, as_json: bool) -> int:
+    if as_json:
+        print(json.dumps(res, indent=2, default=str))
+        return 1 if res["problems"] and not res["changed"] else 0
+    for c in res["changes"][:200]:
+        where = f"{c['set']}.{c['property']}" if c["set"] else c["property"]
+        print(f"  {c['element_name'] or c['id']} ({c['ifc_class']})  {where}: {c['old']!r} → {c['new']!r}"
+              + ("" if c["how"] in ("updated", "attribute") else f"  [{c['how']}]"))
+    if len(res["changes"]) > 200:
+        print(f"  ... and {len(res['changes']) - 200} more")
+    for p in res["problems"][:50]:
+        print(f"! {p.get('id', '')} {p.get('set') or ''}{'.' if p.get('set') else ''}{p.get('name', '')}: {p['problem']}")
+    if res.get("ignored_columns"):
+        print("ignored (not editable): " + ", ".join(res["ignored_columns"][:12])
+              + (" ..." if len(res["ignored_columns"]) > 12 else ""))
+    verb = "would change" if res["dry_run"] else "changed"
+    print(f"\n{res['changed']} value(s) {verb}, {res['unchanged']} already as given, {len(res['problems'])} problem(s).")
+    if res["out_path"]:
+        print(f"written to {res['out_path']} (the source is unchanged)")
+    elif not res["dry_run"] and not res["changed"]:
+        print("nothing to write")
+    return 1 if res["problems"] and not res["changed"] else 0
+
+
+def cmd_apply(a) -> int:
+    from .edit import EditError, apply_table
+
+    try:
+        res = apply_table(a.model, a.edits, out_path=a.out, sheet=a.sheet, force=a.force, dry_run=a.dry_run)
+    except (EditError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    return _print_changes(res, a.json)
+
+
+def cmd_set(a) -> int:
+    from .core import read
+    from .edit import EditError, apply_edits, edits_for
+
+    where, values = _kv(a.where, "--where"), _kv(a.value, "--value")
+    if not values:
+        print("Give at least one --value Pset_Name.Property=VALUE", file=sys.stderr)
+        return 2
+    try:
+        ds = read(a.model, geometry=False, svg=False, qc=False)
+        if ds.kind != "ifc":
+            raise EditError("Only IFC models can be edited.")
+        edits = edits_for(ds.records, where, values)
+        if not edits:
+            print("No element matches " + (", ".join(f"{k}={v}" for k, v in where.items()) or "(everything)"), file=sys.stderr)
+            return 1
+        res = apply_edits(a.model, edits, out_path=a.out, force=a.force, dry_run=a.dry_run)
+    except (EditError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    return _print_changes(res, a.json)
+
+
+def cmd_query(a) -> int:
+    from . import mcp
+
+    try:
+        res = mcp.sql_query({"path": a.path, "sql": a.sql, "limit": a.limit})
+    except mcp.ToolError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if a.json:
+        print(json.dumps(res, indent=2, default=str))
+    elif res["rows"]:
+        _print_table(res["rows"], keep=res["columns"])
+    else:
+        print("(no rows)")
+    return 0
+
+
+def cmd_tables(a) -> int:
+    from . import mcp
+
+    try:
+        res = mcp.describe_tables({"path": a.path})
+    except mcp.ToolError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if a.json:
+        print(json.dumps(res, indent=2))
+    else:
+        for name, cols in res["tables"].items():
+            print(f"{name}: {', '.join(cols[:40])}{' ...' if len(cols) > 40 else ''}")
+        print("\n" + res["note"])
+    return 0
 
 
 def cmd_label(a) -> int:
@@ -497,6 +613,40 @@ def main(argv=None) -> int:
     d.add_argument("--move-tolerance", type=float, default=0.001, help="metres (IFC) or drawing units (DXF)")
     d.add_argument("--json", action="store_true")
     d.set_defaults(fn=cmd_diff)
+
+    ap_ = sub.add_parser("apply", help="IFC: write property values edited in Excel/CSV back into a NEW IFC file")
+    ap_.add_argument("model", help="the source .ifc (never changed)")
+    ap_.add_argument("edits", help="the Elements sheet/CSV that convert wrote, edited; or a CSV of id,set,name,value")
+    ap_.add_argument("-o", "--out", help="output .ifc (default: <model>.edited.ifc)")
+    ap_.add_argument("--sheet", help="xlsx sheet to read (default: Elements)")
+    ap_.add_argument("--dry-run", action="store_true", help="list the changes without writing anything")
+    ap_.add_argument("--force", action="store_true", help="overwrite an existing output file")
+    ap_.add_argument("--json", action="store_true")
+    ap_.set_defaults(fn=cmd_apply)
+
+    st = sub.add_parser("set", help="IFC: set properties on every element that matches, into a NEW IFC file")
+    st.add_argument("model", help="the source .ifc (never changed)")
+    st.add_argument("--where", action="append", metavar="FIELD=VALUE",
+                    help="filter, repeatable: ifc_class=IfcWall, storey=Level 1, Pset_WallCommon.IsExternal=true ('*' = any value)")
+    st.add_argument("--value", action="append", metavar="PSET.PROP=VALUE",
+                    help="value to set, repeatable: Pset_WallCommon.FireRating=2HR, or Name=..., Tag=...")
+    st.add_argument("-o", "--out", help="output .ifc (default: <model>.edited.ifc)")
+    st.add_argument("--dry-run", action="store_true", help="list the changes without writing anything")
+    st.add_argument("--force", action="store_true", help="overwrite an existing output file")
+    st.add_argument("--json", action="store_true")
+    st.set_defaults(fn=cmd_set)
+
+    qy = sub.add_parser("query", help="run a read-only SQL SELECT over a model or drawing (see: bim2data tables)")
+    qy.add_argument("path")
+    qy.add_argument("sql")
+    qy.add_argument("--limit", type=int, default=200)
+    qy.add_argument("--json", action="store_true")
+    qy.set_defaults(fn=cmd_query)
+
+    tb = sub.add_parser("tables", help="list the tables and columns that query can use for a file")
+    tb.add_argument("path")
+    tb.add_argument("--json", action="store_true")
+    tb.set_defaults(fn=cmd_tables)
 
     lb = sub.add_parser("label", help="DXF/DWG floor plans to labelled training images for a vision model (YOLO-seg)")
     lb.add_argument("paths", nargs="+", help="drawings or folders")

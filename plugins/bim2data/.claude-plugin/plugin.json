@@ -1,0 +1,13 @@
+{
+  "name": "bim2data",
+  "version": "0.1.0",
+  "description": "IFC, DXF and DWG for Claude: inspect models, query with SQL, quantity take-off, QC and IDS checks, cost estimates, model diff, and property edits written to a new IFC file. Offline.",
+  "author": {
+    "name": "Constructelligence",
+    "url": "https://constructelligence.co"
+  },
+  "homepage": "https://constructelligence-lab.github.io/bim2data/",
+  "repository": "https://github.com/constructelligence-lab/bim2data",
+  "license": "MIT",
+  "keywords": ["aec", "bim", "cad", "construction", "dwg", "dxf", "ifc", "openbim", "quantity-takeoff", "revit"]
+}
