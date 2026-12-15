@@ -44,6 +44,10 @@ class Dataset:
     meshes: List[Mesh] = field(default_factory=list)
     materials: List[Material] = field(default_factory=list)
     svg: Optional[str] = None
+    # graph: nodes that are not element records (spatial, types, materials, systems), and
+    # relationships {source, relation, target} between any node ids; see graph.py
+    nodes: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    relations: List[Dict[str, Any]] = field(default_factory=list)
 
     @property
     def main_table(self) -> str:

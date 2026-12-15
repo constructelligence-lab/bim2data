@@ -188,7 +188,112 @@ def diff(p):
     return s.render()
 
 
-DIAGRAMS = {"how-it-works": how_it_works, "takeoff": takeoff, "quality": quality, "diff": diff}
+def _schema():
+    """Tables and columns of the SQLite output for the bundled sample, read from a real conversion."""
+    import sqlite3
+    import tempfile
+
+    sys.path.insert(0, os.path.join(HERE, ".."))
+    from bim2data.core import convert
+
+    src = os.path.join(HERE, "..", "bim2data", "samples", "sample-house-v2.ifc")
+    with tempfile.TemporaryDirectory() as d:
+        convert(src, os.path.join(d, "out"), formats=["sqlite"])
+        db = next(os.path.join(d, "out", f) for f in os.listdir(os.path.join(d, "out")) if f.endswith(".sqlite"))
+        con = sqlite3.connect(db)
+        tables = [r[0] for r in con.execute("select name from sqlite_master where type='table' order by name")]
+        out = {t: [(c[1], c[2] or "TEXT") for c in con.execute(f'pragma table_info("{t}")')] for t in tables}
+        con.close()
+    return out
+
+
+_SCHEMA = None
+
+
+def database(p):
+    global _SCHEMA
+    if _SCHEMA is None:
+        _SCHEMA = _schema()
+    sch = _SCHEMA
+    s = Svg(1200, 900, p, "The bim2data SQLite database",
+            "One row per element in elements, keyed by id (the IFC GlobalId). properties holds every property and "
+            "quantity in long form, relationships holds the model graph, qc_issues the data-quality findings and the "
+            "schedule tables the door, window and room schedules; each joins to elements on id. quantities, classes, "
+            "qc_summary and manifest are summaries with no id.")
+    s.text(40, 52, "The SQLite database", 30, 700)
+    s.text(40, 80, "What `bim2data convert --to sqlite` writes, read from a real conversion. Lines join on the element id; the dashed one is relationships.target_id.", 14.5, 400, "sub")
+    ROW, HEAD = 21, 40
+
+    def join(x1, y1, x2, y2, color, dash=None):
+        """An elbow line between two key columns, with a dot at each end (a join, not a direction)."""
+        mx = (x1 + x2) / 2
+        d = f' stroke-dasharray="{dash}"' if dash else ""
+        s.add(f'<path d="M{x1} {y1}H{mx}V{y2}H{x2}" stroke="{p[color]}" stroke-width="2" fill="none" '
+              f'stroke-linejoin="round"{d}/>')
+        s.dot(x1, y1, 4, color)
+        s.dot(x2, y2, 4, color)
+
+    def card(x, y, w, name, cols, color, key=None, more=None, note=None):
+        h = HEAD + ROW * len(cols) + (ROW if more else 0) + 12
+        s.rect(x, y, w, h, 18, "tile", stroke="line", sw=1, shadow=True)
+        s.rect(x, y, w, 6, 3, color)
+        s.text(x + 18, y + 30, name, 16, 700, "ink", mono=True)
+        if note:
+            s.text(x + w - 16, y + 30, note, 12, 500, "sub", "end")
+        rows = {}
+        for i, (c, t) in enumerate(cols):
+            yy = y + HEAD + 14 + i * ROW
+            isk = c == key
+            s.text(x + 18, yy, c, 13, 700 if isk else 400, color if isk else "ink", mono=True)
+            s.text(x + w - 16, yy, t.lower(), 12, 400, "sub", "end", mono=True)
+            rows[c] = yy - 4
+        if more:
+            s.text(x + 18, y + HEAD + 14 + len(cols) * ROW, more, 12.5, 400, "sub")
+        return rows, h
+
+    el_keep = ["id", "ifc_class", "predefined_type", "name", "type_name", "type_class", "storey", "location",
+               "assembly", "materials", "masterformat", "uniformat", "classification_basis", "record_json"]
+    el_cols = [c for c in sch["elements"] if c[0] in el_keep]
+    rest = len(sch["elements"]) - len(el_cols)
+    ex, ey, ew = 430, 112, 340
+    erows, eh = card(ex, ey, ew, "elements", el_cols, "blue", key="id",
+                     more=f"+ {rest} more: description, tag, site, facility, container...", note="1 row per element")
+    eid = erows["id"]
+
+    lx, lw = 40, 330
+    prows, ph = card(lx, 112, lw, "properties", sch["properties"], "green", key="id", note="long form")
+    rel = sch.get("relationships", [])
+    rrows, rh = card(lx, 112 + ph + 24, lw, "relationships", rel, "purple", key="source_id", note="the graph")
+    join(lx + lw + 6, prows["id"], ex - 6, eid, "green")
+    join(lx + lw + 6, rrows["source_id"], ex - 6, eid + 1, "purple")
+    join(lx + lw + 6, rrows["target_id"], ex - 6, eid + 1, "purple", dash="4 5")
+
+    rx, rw = 830, 330
+    qrows, qh = card(rx, 112, rw, "qc_issues", sch["qc_issues"], "red", key="id", note="QC findings")
+    sched = [t for t in sch if t.startswith("schedule_") and any(c == "id" for c, _ in sch[t])]
+    door = sch.get("schedule_doors", [])
+    keepd = [c for c in door if c[0] in ("id", "mark", "name", "storey", "width_m", "height_m", "fire_rating")]
+    srows, sh = card(rx, 112 + qh + 24, rw, "schedule_doors", keepd, "amber", key="id",
+                     more="also schedule_windows, schedule_rooms", note="schedules")
+    join(ex + ew + 6, eid, rx - 6, qrows["id"], "red")
+    join(ex + ew + 6, eid + 1, rx - 6, srows["id"], "amber")
+
+    by = max(ey + eh, 112 + ph + 24 + rh, 112 + qh + 24 + sh) + 40
+    s.label(40, by, "Summaries (no element id)")
+    summ = [t for t in ("quantities", "classes", "qc_summary", "manifest") if t in sch]
+    widths = {"quantities": 350, "classes": 220, "qc_summary": 290, "manifest": 200}
+    hmax, x = 0, 40
+    for t in summ:
+        cols = sch[t] if t != "quantities" else [c for c in sch[t] if not c[0][:1].isupper()]
+        more = "+ one column per summed quantity" if t == "quantities" else None
+        _, h = card(x, by + 16, widths[t], t, cols, "grey", more=more)
+        x += widths[t] + 20
+        hmax = max(hmax, h)
+    s.h = by + 16 + hmax + 30
+    return s.render()
+
+
+DIAGRAMS = {"how-it-works": how_it_works, "takeoff": takeoff, "quality": quality, "diff": diff, "database": database}
 
 if __name__ == "__main__":
     for name, fn in DIAGRAMS.items():

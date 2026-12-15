@@ -270,6 +270,35 @@ def set_properties(args):
     return res
 
 
+def get_relationships(args):
+    """The model as a graph: without `element`, a summary of nodes and relationships; with it, that node's
+    neighbourhood (both directions) and a plain-text context document for it."""
+    from . import graph as G
+
+    ds = _dataset(args["path"])
+    if ds.kind != "ifc":
+        raise ToolError("Relationships are read from IFC and IFC5 (.ifcx) models.")
+    key = args.get("element")
+    if not key:
+        return {"summary": G.summary(ds), "relations": sorted(G.RELATIONS),
+                "note": "Pass element (a GlobalId, or a name that matches one element, space, storey, type or system) "
+                        "to see what it connects to."}
+    hits = G.resolve(ds, str(key))
+    if not hits:
+        raise ToolError(f"No element, space, storey, type or system with id or name {key!r}; "
+                        "use query_elements to find its GlobalId.")
+    if len(hits) > 1:
+        idx = G._index(ds)
+        raise ToolError(f"{key!r} matches {len(hits)} nodes: " + ", ".join(
+            f"{h} ({idx[h].get('ifc_class') or idx[h]['kind']})" for h in hits[:10]) + ". Pass one GlobalId.")
+    ident = hits[0]
+    out = G.neighbours(ds, ident, depth=int(args.get("depth") or 1), relation=args.get("relation"),
+                       limit=int(args.get("limit") or 200))
+    doc = next((d for d in G.context_documents(ds) if d["id"] == ident), None)
+    out["context"] = doc["text"] if doc else None
+    return out
+
+
 def _p(desc):
     return {"type": "string", "description": desc}
 
@@ -311,13 +340,21 @@ TOOLS = [
     ("sql_query", "Run a read-only SQLite SELECT over the file's data (tables from describe_tables).",
      {"path": PATH, "sql": _p("a SELECT statement"), "limit": {"type": "integer", "default": 200}},
      ["path", "sql"], sql_query),
+    ("get_relationships", "The model as a graph (IFC and IFC5): what an element, space, storey, type or system is "
+     "connected to. Relationships: contained_in, part_of, instance_of (type), made_of (material), in_system, in_zone, "
+     "serves, connected_to, flows_to, hosted_by (door/window in a wall), bounds (element bounding a space), covers. "
+     "Without element: counts of nodes and relationships. With element: its neighbours and a text summary of it.",
+     {"path": PATH, "element": _p("GlobalId or exact name of an element, space, storey, type or system"),
+      "depth": {"type": "integer", "default": 1, "description": "steps out from the element (1-3)"},
+      "relation": _p("only this relationship, e.g. hosted_by"),
+      "limit": {"type": "integer", "default": 200}}, ["path"], get_relationships),
     ("diff_files", "Compare two versions of the same model or drawing: added, removed, moved and changed elements, "
      "and quantity change by division.",
      {"old_path": PATH, "new_path": PATH, "limit": {"type": "integer", "default": 100}}, ["old_path", "new_path"], diff_files),
-    ("convert_file", "Write Excel, CSV, JSONL, SQLite, GLB (IFC) and SVG (DXF) outputs into <file>.bim2data/ "
+    ("convert_file", "Write Excel, CSV, JSONL, SQLite, GLB (IFC), graph (IFC: JSON, GraphML, Neo4j CSV and per-element context JSONL for search) and SVG (DXF) outputs into <file>.bim2data/ "
      "or out_dir. Writes files; never overwrites unless force is true.",
      {"path": PATH, "out_dir": _p("output folder (optional)"),
-      "formats": {"type": "array", "items": {"type": "string", "enum": ["xlsx", "csv", "jsonl", "sqlite", "glb", "svg", "bcf"]}},
+      "formats": {"type": "array", "items": {"type": "string", "enum": ["xlsx", "csv", "jsonl", "sqlite", "glb", "svg", "bcf", "html", "parquet", "ifcx", "graph"]}},
       "force": {"type": "boolean", "default": False}}, ["path"], convert_file),
     ("set_properties", "Change property values or Name/Description/ObjectType/Tag in an IFC model, written to a NEW "
      ".ifc file (the source is never changed). Choose elements with `where` (the same fields as query_elements, or "

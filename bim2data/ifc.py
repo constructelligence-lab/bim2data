@@ -191,7 +191,8 @@ def read_ifc(path: str, geometry: bool = True, classes=DEFAULT_CLASSES, threads:
         except RuntimeError:  # class not in this schema
             continue
         for el in found:
-            if el.id() in seen or any(el.is_a(s) for s in SKIP_CLASSES):
+            # subtractions (openings, voids) are not built elements; an earthworks cut is excavation, so it stays
+            if el.id() in seen or (any(el.is_a(s) for s in SKIP_CLASSES) and not el.is_a("IfcEarthworksCut")):
                 continue
             seen.add(el.id())
             elements.append(el)
@@ -234,6 +235,12 @@ def read_ifc(path: str, geometry: bool = True, classes=DEFAULT_CLASSES, threads:
     if geometry and elements:
         _read_geometry(model, elements, ds, by_guid, threads)
 
+    try:
+        from .graph import ifc_relations
+
+        ifc_relations(model, ds)
+    except Exception as e:  # relationships are extra: never lose the tables over them
+        ds.warn(f"Could not read relationships for the graph: {e}")
     _qto_tables(ds)
     ds.meta["element_count"] = len(ds.records)
     ds.meta["storey_count"] = len({r["storey"] for r in ds.records if r.get("storey")})

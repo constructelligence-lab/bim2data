@@ -404,6 +404,31 @@ def cmd_query(a) -> int:
     return 0
 
 
+def cmd_graph(a) -> int:
+    from . import mcp
+
+    try:
+        res = mcp.get_relationships({"path": a.path, "element": a.element, "depth": a.depth, "relation": a.relation})
+    except mcp.ToolError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if a.json:
+        print(json.dumps(res, indent=2, default=str))
+        return 0
+    if "summary" in res:
+        s = res["summary"]
+        print(f"{s['nodes']} nodes: " + ", ".join(f"{v} {k}" for k, v in sorted(s["nodes_by_kind"].items(), key=lambda kv: -kv[1])))
+        print(f"{s['edges']} relationships: " + ", ".join(f"{v} {k}" for k, v in sorted(s["edges_by_relation"].items(), key=lambda kv: -kv[1])))
+        print("\n" + res["note"])
+        return 0
+    print(res["context"] or res["node"])
+    names = {n["id"]: f"{n.get('name') or n['id']} ({n.get('ifc_class') or n['kind']})" for n in res["nodes"]}
+    print()
+    for e in res["edges"]:
+        print(f"  {names.get(e['source'], e['source'])}  --{e['relation']}-->  {names.get(e['target'], e['target'])}")
+    return 0
+
+
 def cmd_tables(a) -> int:
     from . import mcp
 
@@ -645,6 +670,14 @@ def main(argv=None) -> int:
     qy.add_argument("--limit", type=int, default=200)
     qy.add_argument("--json", action="store_true")
     qy.set_defaults(fn=cmd_query)
+
+    gr = sub.add_parser("graph", help="IFC/IFC5: what an element is connected to (spaces, storeys, types, systems, hosts)")
+    gr.add_argument("path")
+    gr.add_argument("element", nargs="?", help="GlobalId or exact name; leave out for a summary")
+    gr.add_argument("--depth", type=int, default=1)
+    gr.add_argument("--relation", help="only this relationship, e.g. hosted_by")
+    gr.add_argument("--json", action="store_true")
+    gr.set_defaults(fn=cmd_graph)
 
     tb = sub.add_parser("tables", help="list the tables and columns that query can use for a file")
     tb.add_argument("path")

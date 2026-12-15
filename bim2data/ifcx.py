@@ -21,6 +21,7 @@ matches every element.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -58,6 +59,7 @@ SPATIAL = {"IfcProject", "IfcSite", "IfcBuilding", "IfcBuildingStorey", "IfcFaci
 STOREY_LIKE = {"IfcBuildingStorey"}
 PART_LIKE = {"IfcFacilityPart", "IfcBridgePart", "IfcRoadPart", "IfcRailwayPart", "IfcMarinePart"}
 FACILITY_LIKE = {"IfcBuilding", "IfcFacility", "IfcBridge", "IfcRoad", "IfcRailway", "IfcMarineFacility"}
+GROUPS = {"IfcZone", "IfcGroup"}
 NOT_ELEMENTS = {"IfcOpeningElement", "IfcVirtualElement", "IfcAlignment"} | SPATIAL
 
 
@@ -184,9 +186,89 @@ def _roots(flat: Dict[str, Dict[str, Any]]) -> List[str]:
     return [p for p in flat if "/" not in p and p not in referenced]
 
 
-def _class(attrs: Dict[str, Any]) -> Optional[str]:
+_SCHEMA: Any = None
+
+
+def _decl(name: str):
+    """The IFC 4.3 declaration for a class name, from the schema ifcopenshell ships, or None."""
+    global _SCHEMA
+    if _SCHEMA is None:
+        try:
+            import ifcopenshell.ifcopenshell_wrapper as W
+
+            _SCHEMA = W.schema_by_name("IFC4X3_ADD2")
+        except Exception:  # no ifcopenshell: classes are taken as written
+            _SCHEMA = False
+    if not _SCHEMA:
+        return None
+    try:
+        return _SCHEMA.declaration_by_name(name)
+    except Exception:
+        return None
+
+
+@functools.lru_cache(maxsize=None)
+def split_class(code: str) -> Tuple[str, Optional[str]]:
+    """'IfcBridgePartPIER' -> ('IfcBridgePart', 'PIER'): some exporters append the predefined type to the class."""
+    d = _decl(code)
+    if d is not None or _SCHEMA is False:
+        return (d.name() if d is not None else code), None
+    for i in range(len(code) - 1, 4, -1):
+        d = _decl(code[:i])
+        if d is not None:
+            return d.name(), code[i:].upper()
+    return code, None
+
+
+@functools.lru_cache(maxsize=None)
+def class_kind(cls: Optional[str]) -> str:
+    """spatial | element | port | system | group | other, from the IFC 4.3 inheritance chain."""
+    if not cls:
+        return "other"
+    d = _decl(cls)
+    if d is None:  # unknown to the schema (or no ifcopenshell): fall back to the name
+        if cls in SPATIAL:
+            return "spatial"
+        if cls.endswith("System"):
+            return "system"
+        if cls in GROUPS:
+            return "group"
+        return "other" if cls in NOT_ELEMENTS else "element"
+    chain = []
+    while d is not None:
+        chain.append(d.name())
+        d = d.supertype()
+    if cls == "IfcSpace" or (("IfcElement" in chain) and "IfcOpeningElement" not in chain and "IfcVirtualElement" not in chain
+                             and ("IfcFeatureElementSubtraction" not in chain or cls == "IfcEarthworksCut")):
+        return "element"
+    if "IfcSpatialElement" in chain or cls == "IfcProject":
+        return "spatial"
+    if "IfcPort" in chain:
+        return "port"
+    if "IfcSystem" in chain:
+        return "system"
+    if "IfcGroup" in chain:
+        return "group"
+    return "other"
+
+
+def _is(cls: str, base: str) -> bool:
+    d = _decl(cls)
+    while d is not None:
+        if d.name() == base:
+            return True
+        d = d.supertype()
+    return False
+
+
+def _class_pt(attrs: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
     c = attrs.get("bsi::ifc::class")
-    return c.get("code") if isinstance(c, dict) else (c if isinstance(c, str) else None)
+    code = c.get("code") if isinstance(c, dict) else (c if isinstance(c, str) else None)
+    return split_class(code) if code else (None, None)
+
+
+def _class(attrs: Dict[str, Any]) -> Optional[str]:
+    return _class_pt(attrs)[0]
 
 
 def _matmul(a, b):
@@ -333,32 +415,53 @@ def read_ifcx(path: str, geometry: bool = True, layers: Optional[List[str]] = No
             ds.materials.append(Material(name=str(mat), rgba=rgba))
         return material_index[key]
 
-    def walk(node, name: str, tree_path: str, world, ctx: Dict[str, Any], owner: Optional[Dict[str, Any]]):
+    from .graph import Builder, add_materials, finish
+
+    gb = Builder(ds)
+    id_by_target: Dict[str, str] = {}
+    pending: List[tuple] = []  # (source id, relation, target uuid, attrs)
+
+    def walk(node, name: str, tree_path: str, world, ctx: Dict[str, Any], owner: Optional[Dict[str, Any]],
+             parent: Optional[str] = None):
         attrs = node["attributes"]
-        cls = _class(attrs)
+        cls, pt_from_class = _class_pt(attrs)
+        kind = class_kind(cls)
         world = _matmul(_local_transform(attrs), world)
         # with no Name property the child key is the name; exporters make keys unique with " (n)"
         label = _value(attrs.get(PROP + "Name")) or re.sub(r" \(\d+\)$", "", name)
         ctx = dict(ctx)
         rec = None
-        if cls in SPATIAL:
+        here = parent
+        if kind in ("spatial", "system", "group"):
+            target = node["target"].split("/")[0]
+            sid = uuid_to_guid(target) or target
+            id_by_target[target] = sid
+            gb.node(sid, cls, label, elevation=_value(attrs.get(PROP + "RefElevation")) if cls in STOREY_LIKE else None,
+                    predefined_type=pt_from_class)
+            if kind == "spatial":
+                gb.edge(sid, "part_of", parent)
+                here = sid
+        elif kind == "port" and owner is not None:  # connections between ports join their elements
+            id_by_target[node["target"].split("/")[0]] = owner["id"]
+        if kind == "spatial":
             if cls == "IfcSite":
                 ctx["site"] = label
-            elif cls in FACILITY_LIKE and not ctx.get("facility"):
+            elif (cls in FACILITY_LIKE or (_decl(cls) is not None and _is(cls, "IfcFacility"))) and not ctx.get("facility"):
                 ctx["facility"] = label
-            elif cls in PART_LIKE:
+            elif cls in PART_LIKE or (_decl(cls) is not None and _is(cls, "IfcFacilityPart")):
                 ctx["facility_part"] = label
             elif cls in STOREY_LIKE:
                 ctx["storey"] = label
                 ctx["storey_elevation"] = _value(attrs.get(PROP + "RefElevation"))
             if cls != "IfcProject":  # as in IFC4: an element directly under the project has no container
                 ctx["container"] = f"{label} ({cls})"
-        elif cls and cls not in NOT_ELEMENTS:
+        elif kind == "element":
             target = node["target"].split("/")[0]
             ident = uuid_to_guid(target) or target
             if ident in used_ids:  # a type's sub-part reached twice: use the tree path instead
                 ident = tree_path
             used_ids.add(ident)
+            id_by_target.setdefault(target, ident)
             psets, qtos, classes = _split_props(attrs)
             type_node = next((sub for _, sub in node["inherited"] if _class(sub["attributes"])), None)
             type_psets: Dict[str, Dict[str, Any]] = {}
@@ -379,7 +482,7 @@ def read_ifcx(path: str, geometry: bool = True, layers: Optional[List[str]] = No
             loc = {k: ctx.get(k) for k in ("site", "facility", "facility_part", "storey", "storey_elevation", "container")}
             rec = {
                 "id": ident, "step_id": None, "ifc_class": cls,
-                "predefined_type": _value(attrs.get("bim2data::predefined_type")), "name": label,
+                "predefined_type": _value(attrs.get("bim2data::predefined_type")) or pt_from_class, "name": label,
                 "description": _value(attrs.get(PROP + "Description")),
                 "object_type": _value(attrs.get("bim2data::object_type")), "tag": _value(attrs.get("bim2data::tag")),
                 "long_name": _value(attrs.get("bim2data::long_name")), "type_name": type_name, "type_class": type_class, **loc,
@@ -390,9 +493,30 @@ def read_ifcx(path: str, geometry: bool = True, layers: Optional[List[str]] = No
             }
             rec.update(classify_record(rec))
             ds.records.append(rec)
+            if owner is not None:
+                hosted = cls in ("IfcDoor", "IfcWindow") and owner["ifc_class"] != "IfcElementAssembly"
+                gb.edge(ident, "hosted_by" if hosted else "part_of", owner["id"])
+            elif parent:
+                gb.edge(ident, "part_of" if cls == "IfcSpace" else "contained_in", parent)
+            if type_node is not None:
+                tt = type_node["target"].split("/")[0]
+                tid = uuid_to_guid(tt) or tt
+                gb.node(tid, type_class, type_name, kind="type")
+                gb.edge(ident, "instance_of", tid)
             if cls == "IfcElementAssembly":
                 ctx["assembly"] = label
             owner = rec
+        src = rec["id"] if rec is not None else (owner["id"] if owner is not None else None)
+        if src is not None:
+            for key, rel in (("connectsto", "connected_to"), ("partofsystem", "in_system"), ("servicesfacility", "serves")):
+                for ref in attrs.get("bsi::ifc::system::" + key) or []:
+                    if isinstance(ref, dict) and ref.get("ref"):
+                        pending.append((src, rel, ref["ref"], {}))
+        sb = attrs.get("bsi::ifc::spaceBoundary")
+        if isinstance(sb, dict):
+            el, sp = (sb.get("relatedelement") or {}).get("ref"), (sb.get("relatingspace") or {}).get("ref")
+            if el and sp:
+                pending.append((("ref", el), "bounds", sp, {}))
         vis = attrs.get("usd::usdgeom::visibility")
         if isinstance(vis, dict) and vis.get("visibility") == "invisible":
             return  # openings and helper bodies: not part of the built element
@@ -410,7 +534,7 @@ def read_ifcx(path: str, geometry: bool = True, layers: Optional[List[str]] = No
                                       extras={"ifc_class": host["ifc_class"], "name": host["name"]}))
         before = len(ds.records)
         for child_name, child in node["children"].items():
-            walk(child, child_name, f"{tree_path}/{child_name}", world, ctx, owner if rec is None else rec)
+            walk(child, child_name, f"{tree_path}/{child_name}", world, ctx, owner if rec is None else rec, here)
         if rec is not None and cls == "IfcElementAssembly":
             rec["parts_count"] = len(ds.records) - before
 
@@ -431,6 +555,27 @@ def read_ifcx(path: str, geometry: bool = True, layers: Optional[List[str]] = No
             stack += [(c, k) for k, c in n["children"].items()]
         walk(top, root, root, IDENTITY, {}, None)
     ds.meta["project"] = project
+
+    def resolve_ref(uuid: str) -> Optional[str]:
+        uuid = uuid.split("/")[0]
+        if uuid in id_by_target:
+            return id_by_target[uuid]
+        if uuid not in flat:
+            return None
+        n = comp.compose(uuid)
+        a = n["attributes"]
+        nid = uuid_to_guid(uuid) or uuid
+        gb.node(nid, _class(a), _value(a.get(PROP + "Name")) or uuid)
+        id_by_target[uuid] = nid
+        return nid
+
+    for src, rel, tgt, extra in pending:
+        s_id = resolve_ref(src[1]) if isinstance(src, tuple) else src
+        t_id = resolve_ref(tgt)
+        if s_id and t_id:
+            gb.edge(s_id, rel, t_id, **extra)
+    add_materials(ds, gb)
+    finish(ds)
 
     if geometry:
         by_id: Dict[str, List[Mesh]] = {}

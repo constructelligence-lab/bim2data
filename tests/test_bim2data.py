@@ -241,7 +241,7 @@ def test_mcp(samples):
     ])
     assert len(replies) == 5  # the notification gets no reply
     assert replies[0]["result"]["serverInfo"]["name"] == "bim2data"
-    assert len(replies[1]["result"]["tools"]) == 11
+    assert len(replies[1]["result"]["tools"]) == 12
     rows = replies[2]["result"]["structuredContent"]["rows"]
     assert {r["masterformat"] for r in rows} >= {"03", "04", "08", "09"}
     assert replies[3]["result"]["isError"] is True
@@ -823,3 +823,98 @@ def test_convert_to_ifcx_and_layer_flag(tmp_path):
         _wall()["id"]), "attributes": {"bim2data::pset::Pset_WallCommon::FireRating": "4HR"}}])
     w = next(r for r in read(out[0], geometry=False, layers=[over]).records if r["name"] == "W001")
     assert w["psets"]["Pset_WallCommon"]["FireRating"] == "4HR"
+
+
+# --- graph ---------------------------------------------------------------------------------------------------
+
+def _edges(ds, relation):
+    names = {r["id"]: r["name"] for r in ds.records}
+    names.update({k: v.get("name") for k, v in ds.nodes.items()})
+    return {(names.get(e["source"]), names.get(e["target"])) for e in ds.relations if e["relation"] == relation}
+
+
+def test_graph_reads_the_relationships_ifc_states():
+    ds = read(HOUSE, geometry=False)
+    assert _edges(ds, "hosted_by") == {("D001", "W001"), ("WN001", "W001")}
+    assert _edges(ds, "bounds") == {(w, "G.01") for w in ("W001", "W002", "W003", "W004")}
+    assert ("G.01", "Apartment A") in _edges(ds, "in_zone")
+    assert ("G.01", "Ground Floor") in _edges(ds, "part_of")  # spaces are aggregated, elements contained
+    assert ("W001", "Ground Floor") in _edges(ds, "contained_in")
+    assert ("W001", "EXT-300 Brick cavity") in _edges(ds, "instance_of")
+    assert len(_edges(ds, "connected_to")) == 12
+    assert {r["relation"] for r in ds.tables["relationships"]} >= {"hosted_by", "bounds", "made_of"}
+    v2 = read(os.path.join(os.path.dirname(HOUSE), "sample-house-v2.ifc"), geometry=False)
+    assert ("L001", "Lighting circuit 1") in _edges(v2, "in_system")
+    assert ("Lighting circuit 1", "First Floor") in _edges(v2, "serves")
+
+
+def test_graph_outputs_load_in_graph_tools(tmp_path):
+    import csv
+    import xml.etree.ElementTree as ET
+
+    convert(HOUSE, str(tmp_path / "o"), formats=["graph", "sqlite"])
+    g = json.loads((tmp_path / "o" / "graph" / "sample-house.graph.json").read_text())
+    assert {n["id"] for n in g["nodes"]} >= {e["source"] for e in g["edges"]} | {e["target"] for e in g["edges"]}
+    root = ET.parse(tmp_path / "o" / "graph" / "sample-house.graphml").getroot()
+    ns = "{http://graphml.graphdrawing.org/xmlns}"
+    assert sum(1 for _ in root.iter(ns + "edge")) == len(g["edges"])
+    with open(tmp_path / "o" / "graph" / "neo4j" / "relationships.csv") as f:
+        rows = list(csv.reader(f))
+    assert rows[0][:3] == [":START_ID", ":END_ID", ":TYPE"] and len(rows) == len(g["edges"]) + 1
+    docs = [json.loads(line) for line in (tmp_path / "o" / "graph" / "sample-house.context.jsonl").read_text().splitlines()]
+    assert len(docs) == len(g["nodes"])
+    wall = next(d for d in docs if d["metadata"].get("name") == "W001")
+    assert "Hosts D001 (IfcDoor), WN001 (IfcWindow)." in wall["text"] and "Bounds space G.01" in wall["text"]
+    con = sqlite3.connect(str(tmp_path / "o" / "sample-house.sqlite"))
+    n = con.execute("SELECT COUNT(*) FROM relationships r JOIN elements e ON e.id = r.source_id "
+                    "WHERE r.relation = 'hosted_by'").fetchone()[0]
+    assert n == 2
+
+
+def test_graph_cli_and_mcp(capsys):
+    from bim2data import mcp
+    from bim2data.cli import main
+
+    assert main(["graph", HOUSE, "G.01"]) == 0
+    out = capsys.readouterr().out
+    assert "W004 (IfcWall)  --bounds-->  G.01 (IfcSpace)" in out
+    res = mcp.get_relationships({"path": HOUSE})
+    assert res["summary"]["edges_by_relation"]["hosted_by"] == 2
+    with pytest.raises(mcp.ToolError, match="matches 2 nodes"):  # the sample has a duplicate W001
+        mcp.get_relationships({"path": HOUSE, "element": "W001"})
+    res = mcp.get_relationships({"path": HOUSE, "element": "D001", "relation": "hosted_by", "depth": 2})
+    assert {n["name"] for n in res["nodes"]} == {"W001", "D001", "WN001"} and "Is hosted in W001" in res["context"]
+    with pytest.raises(mcp.ToolError, match="No element"):
+        mcp.get_relationships({"path": HOUSE, "element": "no such thing"})
+
+
+def test_ifcx_graph_classes_ports_and_systems(tmp_path):
+    from bim2data import graph as G
+
+    P = ["a0000000-0000-4000-8000-0000000000%02d" % i for i in range(20)]
+    path = _ifcx(tmp_path / "plant.ifcx", [
+        {"path": P[0], "children": {"Bridge": P[1]}, "attributes": CLS("IfcProject")},
+        {"path": P[1], "children": {"Pier": P[2]}, "attributes": CLS("IfcBridge")},
+        # some exporters append the predefined type to the class code
+        {"path": P[2], "children": {"Beam": P[3], "Pipe_A": P[4], "Pipe_B": P[5], "Space": P[9]},
+         "attributes": CLS("IfcBridgePartPIER")},
+        {"path": P[3], "attributes": CLS("IfcBeam")},
+        {"path": P[4], "children": {"Out": P[6]}, "attributes": {**CLS("IfcPipeSegment"),
+                                                                 "bsi::ifc::system::partofsystem": [{"ref": P[8]}]}},
+        {"path": P[5], "children": {"In": P[7]}, "attributes": CLS("IfcPipeSegment")},
+        {"path": P[6], "attributes": {**CLS("IfcDistributionPort"), "bsi::ifc::system::connectsto": [{"ref": P[7]}]}},
+        {"path": P[7], "attributes": CLS("IfcDistributionPort")},
+        {"path": P[8], "attributes": {**CLS("IfcDistributionSystem"), "bsi::ifc::prop::Name": "Drainage"}},
+        {"path": P[9], "children": {"B1": P[10]}, "attributes": CLS("IfcSpace")},
+        {"path": P[10], "attributes": {"bsi::ifc::spaceBoundary": {"relatedelement": {"ref": P[3]},
+                                                                   "relatingspace": {"ref": P[9]}}}},
+    ])
+    ds = read(path, geometry=False)
+    assert sorted(r["ifc_class"] for r in ds.records) == ["IfcBeam", "IfcPipeSegment", "IfcPipeSegment", "IfcSpace"]
+    pier = next(n for n in ds.nodes.values() if n["ifc_class"] == "IfcBridgePart")
+    assert pier["predefined_type"] == "PIER" and pier["kind"] == "spatial"
+    assert all(r["location"] == "Pier" for r in ds.records)
+    assert _edges(ds, "connected_to") == {("Pipe_A", "Pipe_B")}  # port to port, joined through their pipes
+    assert _edges(ds, "in_system") == {("Pipe_A", "Drainage")}
+    assert _edges(ds, "bounds") == {("Beam", "Space")}
+    assert G.summary(ds)["nodes_by_kind"]["system"] == 1

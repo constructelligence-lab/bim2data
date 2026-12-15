@@ -147,6 +147,35 @@ def build_ifc(path: str, version: int = 1) -> None:
     if version == 2:
         light = api.run("root.create_entity", f, ifc_class="IfcLightFixture", name="L001")
         api.run("spatial.assign_container", f, products=[light], relating_structure=storeys[1])
+        system = f.create_entity("IfcDistributionSystem", GlobalId=ifcopenshell.guid.new(), Name="Lighting circuit 1",
+                                 PredefinedType="LIGHTING")
+        f.create_entity("IfcRelAssignsToGroup", GlobalId=ifcopenshell.guid.new(), RelatedObjects=[light],
+                        RelatingGroup=system)
+        f.create_entity("IfcRelServicesBuildings", GlobalId=ifcopenshell.guid.new(), RelatingSystem=system,
+                        RelatedBuildings=[storeys[1]])
+
+    # relationships with no geometry of their own, so quantities stay as they are:
+    # wall corners, door and window hosted in W001, the walls around G.01, and a zone
+    def rel(cls, **kw):
+        return f.create_entity(cls, GlobalId=ifcopenshell.guid.new(), **kw)
+
+    by_name = {w.Name: w for w in walls}
+    for s_i in range(len(storeys)):
+        for a, b in (("01", "03"), ("02", "03"), ("01", "05"), ("02", "05"), ("01", "04"), ("02", "04")):
+            wa, wb = by_name.get(f"W{s_i}{a}"), by_name.get(f"W{s_i}{b}")
+            if wa is not None and wb is not None:
+                rel("IfcRelConnectsPathElements", RelatingElement=wa, RelatedElement=wb, RelatingPriorities=[],
+                    RelatedPriorities=[], RelatingConnectionType="ATPATH", RelatedConnectionType="ATSTART")
+    host = by_name["W001"]
+    for filler in (door, window):
+        opening = api.run("root.create_entity", f, ifc_class="IfcOpeningElement", name=f"Opening {filler.Name}")
+        rel("IfcRelVoidsElement", RelatingBuildingElement=host, RelatedOpeningElement=opening)
+        rel("IfcRelFillsElement", RelatingOpeningElement=opening, RelatedBuildingElement=filler)
+    for n, side in (("W001", "EXTERNAL"), ("W002", "EXTERNAL"), ("W003", "EXTERNAL"), ("W004", "INTERNAL")):
+        rel("IfcRelSpaceBoundary", RelatingSpace=space, RelatedBuildingElement=by_name[n],
+            PhysicalOrVirtualBoundary="PHYSICAL", InternalOrExternalBoundary=side)
+    zone = f.create_entity("IfcZone", GlobalId=ifcopenshell.guid.new(), Name="Apartment A")
+    rel("IfcRelAssignsToGroup", RelatedObjects=[space], RelatingGroup=zone)
 
     # stable GlobalIds from class + name, so v1 and v2 match element for element the way
     # re-exports from one authoring model do

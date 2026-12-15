@@ -9,8 +9,10 @@
 
 Key commands: `bim2data demo|convert|info|query|tables|qc|ids|estimate|diff|set|apply|doctor|mcp`
 - `bim2data set` / `bim2data apply` write property edits (from filters, or from an edited Excel/CSV export) into a NEW IFC file.
-- MCP server: `bim2data mcp` (11 tools incl. set_properties, 4 prompts). Claude Code plugin: `/plugin marketplace add constructelligence-lab/bim2data`.
+- MCP server: `bim2data mcp` (12 tools incl. set_properties and get_relationships, 4 prompts). Claude Code plugin: `/plugin marketplace add constructelligence-lab/bim2data`.
 - IFC5: `.ifcx` is read (with `--layer` overlays) and written (`--to ifcx`); edits to an .ifcx become an overlay layer.
+- The model as a graph: `bim2data graph FILE [element]`, `convert --to graph` (graph JSON, GraphML, Neo4j CSV, per-element context JSONL for RAG), `relationships` table in SQLite.
+- SQLite schema diagram: docs/database-light.svg; IFC5 conformance on every buildingSMART example: docs/IFC5-CONFORMANCE.md.
 - Agent skill: plugins/bim2data/skills/bim2data/SKILL.md
 - `bim2data label` turns DXF/DWG floor plans into YOLO-seg training tiles; `bim2data detect` reads a plan image with a floor-plan model into tables.
 

@@ -21,7 +21,7 @@ BCF issues and a one-page HTML report. Revit users export IFC first (see [Revit 
   <img alt="Input: IFC, DXF, DWG" src="https://img.shields.io/badge/input-IFC%20%C2%B7%20DXF%20%C2%B7%20DWG-0071e3?style=flat-square">
   <img alt="IFC 2x3, 4, 4.3, IFC5 (IFCX)" src="https://img.shields.io/badge/IFC-2x3%20%C2%B7%204%20%C2%B7%204.3%20%C2%B7%20IFC5-0071e3?style=flat-square">
   <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9%2B-1d1d1f?style=flat-square">
-  <img alt="MCP server" src="https://img.shields.io/badge/MCP-11%20tools-6d4aff?style=flat-square">
+  <img alt="MCP server" src="https://img.shields.io/badge/MCP-12%20tools-6d4aff?style=flat-square">
   <img alt="Offline" src="https://img.shields.io/badge/runs-offline-34c759?style=flat-square">
   <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-6e6e73?style=flat-square">
 </p>
@@ -89,6 +89,7 @@ MIT licence. Runs offline on Windows, macOS and Linux. Reads IFC2x3, IFC4 and IF
 - [IFC5 (IFCX): read, write and edit as layers](#ifc5-ifcx-read-write-and-edit-as-layers)
 - [In CI: GitHub Action and Docker](#in-ci-github-action-and-docker)
 - [Query with SQL](#query-with-sql)
+- [The model as a graph](#the-model-as-a-graph)
 - [Use it from Claude, Cursor or any MCP client](#use-it-from-claude-cursor-or-any-mcp-client)
 - [Floor plans as pictures: label and detect](#floor-plans-as-pictures-label-and-detect)
 - [Python API](#python-api)
@@ -409,10 +410,12 @@ bim2data set model.ifcx --where ifc_class=IfcWall --value Pset_WallCommon.FireRa
 - **Editing** an `.ifcx` writes an overlay that imports the original and holds only the changed attributes, the
   way IFC5 is meant to be edited.
 
-Checked on buildingSMART's IFC5 examples: the Hello Wall volumes match its stated properties, its fire-rating
-overlay stacks, and the Tekla house reads 11,942 elements with the same classes, ids, assemblies and storeys as the
-IFC4 export of the same model. IFC5 property names beyond the 19 core ones are not standardised yet, so bim2data
-keeps full property-set names in its own `bim2data::pset::` attributes alongside the standard `bsi::ifc::prop::` ones.
+**Checked on every IFC5 example buildingSMART publishes** ([results](docs/IFC5-CONFORMANCE.md)): all 47 `.ifcx` files
+read, overlays are read on the model they were written for, and where an example also ships as IFC, every GlobalId,
+class and storey matches, including the 11,942 elements of the Tekla house; the few differences are in the example
+files themselves. Class codes are checked against the IFC 4.3 schema. IFC5 property names beyond the 19 core ones are
+not standardised yet, so bim2data keeps full property-set names in its own `bim2data::pset::` attributes alongside
+the standard `bsi::ifc::prop::` ones.
 
 ## In CI: GitHub Action and Docker
 
@@ -436,8 +439,58 @@ docker run --rm -v "$PWD:/data" bim2data convert /data/model.ifc
 
 ## Query with SQL
 
-Every conversion includes a SQLite file: `elements` (or `entities`), `properties`, `quantities`,
-`qc_issues`, the other tables, and `record_json` for anything nested.
+Every conversion includes a SQLite file: `elements` (or `entities`), `properties`, `relationships`,
+`quantities`, `qc_issues`, the schedules, and `record_json` for anything nested. Everything that describes one
+element joins on `id`, the IFC GlobalId:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/database-dark.svg">
+    <img src="docs/database-light.svg" alt="The bim2data SQLite database: elements has one row per element keyed by id; properties, relationships, qc_issues and the schedule tables join to it on id; quantities, classes, qc_summary and manifest are summaries" width="100%">
+  </picture>
+</p>
+
+```mermaid
+erDiagram
+    elements ||--o{ properties : "id"
+    elements ||--o{ relationships : "source_id / target_id"
+    elements ||--o{ qc_issues : "id"
+    elements ||--o| schedule_doors : "id"
+    elements ||--o| schedule_windows : "id"
+    elements ||--o| schedule_rooms : "id"
+    elements {
+        text id PK "IFC GlobalId"
+        text ifc_class
+        text name
+        text type_name
+        text storey
+        text location
+        text masterformat
+        text uniformat
+        text record_json "everything, nested"
+    }
+    properties {
+        text id FK
+        text kind "property or quantity"
+        text set_name
+        text name
+        any value "booleans are 1 and 0"
+    }
+    relationships {
+        text source_id FK
+        text relation "contained_in, hosted_by, bounds..."
+        text target_id
+        text target_kind "element, spatial, type, system..."
+    }
+    qc_issues {
+        text id FK
+        text severity
+        text check
+        text detail
+    }
+```
+
+The diagram is drawn from a real conversion by `docs/make_diagrams.py`, so it changes when the schema does.
 
 ```sql
 -- concrete volume by storey, from geometry
@@ -449,12 +502,60 @@ SELECT e.ifc_class, e.name, p.value AS fire_rating
 FROM properties p JOIN elements e ON e.id = p.id
 WHERE p.name = 'FireRating' AND p.value <> '';  -- properties: id, kind, set_name, name, value
 
+-- what each door sits in, from the relationships table
+SELECT d.name AS door, w.name AS wall FROM relationships r
+JOIN elements d ON d.id = r.source_id JOIN elements w ON w.id = r.target_id
+WHERE r.relation = 'hosted_by';
+
 -- door schedule from a DWG: one row per door block with its attributes
 SELECT id, layer, block, json_extract(record_json, '$.attributes.MARK') AS mark
 FROM entities WHERE type = 'INSERT' AND layer LIKE '%DOOR%';
 ```
 
 It works with `sqlite3`, DuckDB, DBeaver, Excel's ODBC driver and pandas.
+
+## The model as a graph
+
+A model is more than a list of elements: a door sits in a wall, a wall bounds a room, a pump is in a system and
+connects to a pipe. bim2data reads those relationships from IFC and IFC5 and writes them out for graph tools and
+for AI search.
+
+```bash
+bim2data graph model.ifc                     # what is in the graph
+bim2data graph model.ifc "Living room"       # what a room, element, storey, type or system connects to
+bim2data convert model.ifc --to graph        # graph/ folder: JSON, GraphML, Neo4j CSV, context JSONL
+```
+
+| Relationship | From IFC |
+|---|---|
+| `contained_in`, `part_of` | spatial containment and aggregation (storeys, spaces, assemblies, facility parts) |
+| `instance_of`, `made_of` | type and material |
+| `in_system`, `in_zone`, `in_group`, `serves` | systems, zones, groups, and the buildings a system serves |
+| `connected_to`, `flows_to` | element and port connections; flow direction when the ports say so |
+| `hosted_by` | a door or window in its wall (through the opening) |
+| `bounds`, `covers` | space boundaries and coverings |
+
+- **`graph.json`** is node-link JSON (`networkx.node_link_graph(data, edges="edges")` reads it); **`.graphml`** opens
+  in Gephi, yEd and Cytoscape; **`neo4j/`** has `nodes.csv` and `relationships.csv` for
+  `neo4j-admin database import full --nodes=nodes.csv --relationships=relationships.csv`.
+- **`context.jsonl`** has one self-contained text per element, space, storey, type and system: what it is, where it is,
+  what it connects to, its properties and quantities. Put it in any search index or vector store and an assistant
+  can answer "which walls bound the kitchen and what is their fire rating?" from one retrieved document:
+
+```text
+IfcWall "W001" (STANDARD), id 1yimYCTpLQJmbGCc8ign7J, in project Sample House.
+Type: EXT-300 Brick cavity (IfcWallType).
+Location: storey Ground Floor, facility House A, site Site.
+Materials: Brick masonry.
+Is connected to W003 (IfcWall), W005 (IfcWall), W004 (IfcWall).
+Bounds space G.01 (IfcSpace).
+Hosts D001 (IfcDoor), WN001 (IfcWindow).
+Properties: Pset_WallCommon: IsExternal=True; FireRating=1HR; LoadBearing=True.
+Quantities (SI): Qto_WallBaseQuantities.NetVolume=9, ..., geometry.volume_m3=9.
+```
+
+The same relationships are in the `relationships` table of every SQLite, Excel and CSV output, and the
+`get_relationships` MCP tool answers the same questions in a chat.
 
 ## Use it from Claude, Cursor or any MCP client
 
@@ -491,6 +592,7 @@ For Claude Desktop or any other client, add this to its MCP settings (with bim2d
 | `qc_report` | "Is this model fit to price from?" "Check it against our rules file" |
 | `describe_tables` / `sql_query` | Anything else, as a read-only SELECT |
 | `diff_files` | "What changed between the tender model and this one?" |
+| `get_relationships` | "Which walls bound the living room?" "What is this pump connected to?" |
 | `set_properties` | "Set FireRating 2HR on every external wall" "Fill in the missing door marks" (previews first, writes a new IFC) |
 | `convert_file` | "Give me the Excel for this" |
 

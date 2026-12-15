@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **The model as a graph.** Relationships from IFC and IFC5: containment, aggregation, type, material, systems,
+  zones, groups, services, element and port connections (with flow direction), doors and windows hosted in walls,
+  space boundaries and coverings. `relationships` table in every tabular output; `convert --to graph` writes
+  node-link JSON, GraphML, Neo4j import CSVs and `context.jsonl` (one self-contained text per element, space, storey,
+  type and system, for search and RAG); `bim2data graph FILE [element]` and the `get_relationships` MCP tool (12 tools).
+- **IFC5 conformance:** `docs/ifc5_conformance.py` reads all 47 `.ifcx` examples in buildingSMART/IFC5-development
+  (results in docs/IFC5-CONFORMANCE.md): 47 read; where an example also ships as IFC, GlobalIds, classes and storeys
+  match except where the example files differ. IFC5 classes are now checked against the IFC 4.3 schema: class codes
+  with the predefined type appended (`IfcBridgePartPIER`) are split, every spatial element (road, bridge and facility
+  parts) is spatial, ports and alignment segments are no longer counted as elements, and connections between ports
+  join their elements. Earthworks cuts are kept as elements in IFC and IFC5 (other subtractions are still skipped).
+- SQLite schema diagram (docs/database-*.svg, drawn from a real conversion) and a Mermaid ER diagram in README and AGENTS.md.
+- The sample house now states wall connections, the door and window openings in W001, the walls that bound G.01,
+  a zone and (v2) a lighting system; elements, quantities and QC are unchanged.
+
 - **IFC5 (IFCX) in and out.** Read `.ifcx` files with layer composition (local imports, `--layer` overlays, `null`
   deletes, `inherits` for types), USD meshes measured for volume/area/footprint, and the same tables as IFC4.
   `--to ifcx` writes an IFC model as IFCX (spatial tree, assemblies, types, psets, materials, colours, meshes; ids are

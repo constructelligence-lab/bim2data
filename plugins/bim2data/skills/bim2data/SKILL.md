@@ -20,6 +20,7 @@ git+https://github.com/constructelligence-lab/bim2data bim2data ...` if it is no
 | Data quality, project rules | `qc_report` (with `rules_path`) | `bim2data qc FILE --rules rules.yaml` |
 | Door, window, room schedules | `get_schedule` | `convert` writes them |
 | A price | `estimate_cost` (needs the user's price book) | `bim2data estimate FILE --prices prices.csv` |
+| What a room, element or system connects to | `get_relationships` | `bim2data graph FILE "Living room"` |
 | What changed between versions | `diff_files` | `bim2data diff OLD NEW -o changes/` |
 | Change or fill in properties | `set_properties` | `bim2data set FILE --where ... --value ...` or `bim2data apply FILE edited.xlsx` |
 | Files for Excel, Power BI, Blender | `convert_file` | `bim2data convert FILE` |

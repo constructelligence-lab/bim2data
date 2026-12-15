@@ -16,7 +16,7 @@ SUPPORTED = {".ifc": "ifc", ".ifczip": "ifc", ".ifcx": "ifcx", ".dxf": "dxf", ".
 CLOSED = {".rvt": "Revit project", ".rfa": "Revit family", ".rte": "Revit template",
           ".nwd": "Navisworks", ".nwc": "Navisworks cache", ".pln": "Archicad", ".dgn": "MicroStation DGN",
           ".skp": "SketchUp"}
-ALL_FORMATS = ("xlsx", "csv", "jsonl", "sqlite", "glb", "svg", "bcf", "html", "parquet", "ifcx")
+ALL_FORMATS = ("xlsx", "csv", "jsonl", "sqlite", "glb", "svg", "bcf", "html", "parquet", "ifcx", "graph")
 # parquet needs an optional dependency; ifcx (IFC5 alpha, with geometry) is large and asked for by name
 DEFAULT_FORMATS = tuple(f for f in ALL_FORMATS if f not in ("parquet", "ifcx"))
 
@@ -173,6 +173,10 @@ def write_outputs(ds: Dataset, path: str, out_dir: str, formats: Iterable[str], 
             files.append(p)
         elif os.path.splitext(path)[1].lower() != ".ifcx":
             ds.warn("IFCX output needs an .ifc (STEP) model.")
+    if "graph" in formats and ds.kind == "ifc" and (ds.relations or ds.records):
+        from .graph import write_graph
+
+        files += write_graph(ds, out_dir, stem)
     if "svg" in formats and ds.kind == "dxf":
         p = os.path.join(out_dir, f"{stem}.svg")
         if W.write_svg(ds, p):
