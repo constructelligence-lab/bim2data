@@ -26,6 +26,8 @@ BCF issues and a one-page HTML report. Revit users export IFC first (see [Revit 
   <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-6e6e73?style=flat-square">
 </p>
 
+<p align="center"><img src="docs/terminal.svg" width="920" alt="Terminal: bim2data demo converts, checks, prices and compares a sample IFC model; bim2data set writes FireRating 2HR to every external wall into a new IFC file; bim2data diff and the change log list the nine changed walls"></p>
+
 ## Try it without a model
 
 No model to hand? `bim2data demo` runs the whole pipeline on a bundled sample house (IFC4), a changed
