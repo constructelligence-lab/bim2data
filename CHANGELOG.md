@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Site: one page per task** people search for: IFC to Excel, IFC to CSV, compare two IFC files, IFC quantity
+  take-off, Excel to IFC (write back) and IFC MCP server. Each shows real output from the same demo build (tables
+  from the CSVs, the 3D diff, real MCP tool calls) and is in the sitemap. Graph outputs added to the downloads.
 - **The model as a graph.** Relationships from IFC and IFC5: containment, aggregation, type, material, systems,
   zones, groups, services, element and port connections (with flow direction), doors and windows hosted in walls,
   space boundaries and coverings. `relationships` table in every tabular output; `convert --to graph` writes
